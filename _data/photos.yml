@@ -13,6 +13,15 @@
   caption: paddar, jammu
   credit: "@rockxart80"
   order: 3
+- file: 4.jpg
+  caption: IISc, Bengaluru
+  order: 4
+- file: 5.jpg
+  caption: IISc, Bengaluru
+  order: 5
+- file: 6.jpg
+  caption: IISc, Bengaluru
+  order: 6
 # Example entries — replace with your own files:
 # - file: jodhpur.jpg
 #   caption: jodhpur, march
