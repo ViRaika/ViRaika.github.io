@@ -177,22 +177,38 @@
 
   function mix(a, b, t) { return Math.round(a+(b-a)*t); }
 
+  // "Moon haze" ramp — the palette read bottom-to-top as terrain height:
+  //   ink → slate → steel → haze → moon → moon glow
+  var RAMP = [
+    [35,  40,  54],   // #232836  ink
+    [58,  64,  78],   // #3A404E  slate
+    [116, 120, 131],  // #747883  steel
+    [161, 157, 152],  // #A19D98  haze
+    [226, 216, 199],  // #E2D8C7  moon
+    [238, 230, 214]   // moon glow (lifted peak highlight)
+  ];
+
+  function ramp(s) {
+    s = Math.max(0, Math.min(1, s)) * (RAMP.length - 1);
+    var i = Math.min(RAMP.length - 2, Math.floor(s)), f = s - i;
+    var a = RAMP[i], b = RAMP[i+1];
+    return [mix(a[0],b[0],f), mix(a[1],b[1],f), mix(a[2],b[2],f)];
+  }
+
   function colorForHeight(h, sharp) {
-    var pp = Math.pow(Math.max(0,h), 0.58);
-    var hot = Math.pow(Math.max(0,h-0.42)/0.58, 1.25);
-    var r = mix(82,222,pp), g = mix(38,126,pp), b = mix(18,58,pp);
-    if (hot > 0) { r=mix(r,255,hot); g=mix(g,224,hot); b=mix(b,170,hot); }
+    var pp = Math.pow(Math.max(0,h), 0.74);
+    var fill = ramp(pp);
+    // wireframe edges sit one step brighter than the faces they outline
+    var edge = ramp(0.30 + pp * 0.70);
     var fillA = sharp ? 0.82+h*0.16 : 0.72+h*0.18;
     var strokeA = sharp ? 0.38+h*0.54 : 0.20+h*0.38;
     if (sharp) {
-      r=Math.min(255,r+18); g=Math.min(255,g+18); b=Math.min(255,b+18);
-      fillA=Math.min(1,fillA+0.12);
+      fillA = Math.min(1, fillA+0.12);
+      strokeA = Math.min(1, strokeA+0.14);
     }
-    var sr=mix(168,255,Math.max(pp,hot)), sg=mix(84,234,Math.max(pp,hot)), sb=mix(40,195,hot);
-    if (sharp) { sr=Math.min(255,sr+28); sg=Math.min(255,sg+28); sb=Math.min(255,sb+28); strokeA=Math.min(1,strokeA+0.18); }
     return {
-      fill: 'rgba('+r+','+g+','+b+','+fillA.toFixed(3)+')',
-      stroke: 'rgba('+sr+','+sg+','+sb+','+strokeA.toFixed(3)+')'
+      fill: 'rgba('+fill[0]+','+fill[1]+','+fill[2]+','+fillA.toFixed(3)+')',
+      stroke: 'rgba('+edge[0]+','+edge[1]+','+edge[2]+','+strokeA.toFixed(3)+')'
     };
   }
 
@@ -326,10 +342,10 @@
     traceBlob(ctx, cx, cy, rx, ry, glassMorph, t);
     ctx.clip();
     var darkRing = ctx.createRadialGradient(cx, cy, rx*0.72, cx, cy, rx*1.05);
-    darkRing.addColorStop(0, 'rgba(30,12,4,0)');
-    darkRing.addColorStop(0.55, 'rgba(30,12,4,0)');
-    darkRing.addColorStop(0.78, 'rgba(30,12,4,0.22)');
-    darkRing.addColorStop(1, 'rgba(30,12,4,0.52)');
+    darkRing.addColorStop(0, 'rgba(18,22,34,0)');
+    darkRing.addColorStop(0.55, 'rgba(18,22,34,0)');
+    darkRing.addColorStop(0.78, 'rgba(18,22,34,0.24)');
+    darkRing.addColorStop(1, 'rgba(18,22,34,0.55)');
     ctx.fillStyle = darkRing;
     ctx.fillRect(cx-rx*1.1, cy-ry*1.1, rx*2.2, ry*2.2);
     ctx.restore();
@@ -339,10 +355,10 @@
     traceBlob(ctx, cx, cy, rx, ry, glassMorph, t);
     ctx.clip();
     var tint = ctx.createRadialGradient(cx-rx*0.2, cy-ry*0.25, 0, cx+rx*0.1, cy+ry*0.1, rx*1.1);
-    tint.addColorStop(0,    'rgba(255,250,238,0.08)');
-    tint.addColorStop(0.5,  'rgba(235,195,140,0.06)');
-    tint.addColorStop(0.82, 'rgba(180,110,50,0.10)');
-    tint.addColorStop(1,    'rgba(110,55,15,0.18)');
+    tint.addColorStop(0,    'rgba(246,241,231,0.08)');
+    tint.addColorStop(0.5,  'rgba(226,216,199,0.06)');
+    tint.addColorStop(0.82, 'rgba(116,120,131,0.10)');
+    tint.addColorStop(1,    'rgba(35,40,54,0.18)');
     ctx.fillStyle = tint;
     ctx.fillRect(cx-rx*1.1, cy-ry*1.1, rx*2.2, ry*2.2);
     ctx.restore();
@@ -354,7 +370,7 @@
     // Outermost glow halo
     ctx.save();
     traceBlob(ctx, cx, cy, rx*1.015, ry*1.015, glassMorph, t);
-    ctx.strokeStyle = 'rgba(255,245,220,0.12)';
+    ctx.strokeStyle = 'rgba(246,241,231,0.14)';
     ctx.lineWidth = 6;
     ctx.stroke();
     ctx.restore();
@@ -362,7 +378,7 @@
     // Primary bright rim
     ctx.save();
     traceBlob(ctx, cx, cy, rx, ry, glassMorph, t);
-    ctx.strokeStyle = 'rgba(255,248,230,0.58)';
+    ctx.strokeStyle = 'rgba(246,241,231,0.62)';
     ctx.lineWidth = 1.6;
     ctx.stroke();
     ctx.restore();
@@ -370,7 +386,7 @@
     // Inner darker rim (glass edge shadow)
     ctx.save();
     traceBlob(ctx, cx, cy, rx*0.964, ry*0.964, glassMorph, t);
-    ctx.strokeStyle = 'rgba(200,140,70,0.22)';
+    ctx.strokeStyle = 'rgba(161,157,152,0.30)';
     ctx.lineWidth = 1.8;
     ctx.stroke();
     ctx.restore();
@@ -378,7 +394,7 @@
     // Second inner bright ring (double refraction)
     ctx.save();
     traceBlob(ctx, cx, cy, rx*0.932, ry*0.932, glassMorph, t);
-    ctx.strokeStyle = 'rgba(255,245,215,0.11)';
+    ctx.strokeStyle = 'rgba(246,241,231,0.12)';
     ctx.lineWidth = 1.2;
     ctx.stroke();
     ctx.restore();
@@ -391,10 +407,10 @@
       cx-rx*0.38, cy-ry*0.42, 0,
       cx-rx*0.14, cy-ry*0.18, rx*0.50
     );
-    spec.addColorStop(0,   'rgba(255,255,248,0.42)');
-    spec.addColorStop(0.4, 'rgba(255,252,238,0.14)');
-    spec.addColorStop(0.8, 'rgba(255,248,228,0.04)');
-    spec.addColorStop(1,   'rgba(255,245,220,0)');
+    spec.addColorStop(0,   'rgba(250,248,242,0.42)');
+    spec.addColorStop(0.4, 'rgba(246,241,231,0.14)');
+    spec.addColorStop(0.8, 'rgba(246,241,231,0.04)');
+    spec.addColorStop(1,   'rgba(246,241,231,0)');
     ctx.fillStyle = spec;
     ctx.fillRect(cx-rx, cy-ry, rx*2, ry*2);
     ctx.restore();
@@ -404,9 +420,9 @@
     traceBlob(ctx, cx, cy, rx, ry, glassMorph, t);
     ctx.clip();
     var shad = ctx.createRadialGradient(cx+rx*0.44, cy+ry*0.50, 0, cx+rx*0.44, cy+ry*0.50, rx*0.95);
-    shad.addColorStop(0,   'rgba(55,18,5,0.20)');
-    shad.addColorStop(0.6, 'rgba(55,18,5,0.06)');
-    shad.addColorStop(1,   'rgba(55,18,5,0)');
+    shad.addColorStop(0,   'rgba(18,22,34,0.22)');
+    shad.addColorStop(0.6, 'rgba(18,22,34,0.07)');
+    shad.addColorStop(1,   'rgba(18,22,34,0)');
     ctx.fillStyle = shad;
     ctx.fillRect(cx-rx, cy-ry, rx*2, ry*2);
     ctx.restore();
@@ -432,10 +448,10 @@
       // Ambient warm glow
       ctx.save();
       var amb = ctx.createRadialGradient(base.cx, base.cy-bry*0.12, 0, base.cx, base.cy, Math.max(brx,bry)*1.32);
-      amb.addColorStop(0,    'rgba(248,196,142,0.36)');
-      amb.addColorStop(0.45, 'rgba(192,82,42,0.22)');
-      amb.addColorStop(0.78, 'rgba(92,42,20,0.12)');
-      amb.addColorStop(1,    'rgba(92,42,20,0)');
+      amb.addColorStop(0,    'rgba(246,241,231,0.55)');
+      amb.addColorStop(0.45, 'rgba(161,157,152,0.26)');
+      amb.addColorStop(0.78, 'rgba(116,120,131,0.14)');
+      amb.addColorStop(1,    'rgba(116,120,131,0)');
       ctx.fillStyle = amb;
       ctx.fillRect(base.cx-brx*1.45, base.cy-bry*1.55, brx*2.9, bry*3.1);
       ctx.restore();
@@ -445,7 +461,7 @@
       ctx.filter = 'blur(32px)';
       ctx.globalAlpha = 0.22;
       traceBlob(ctx, base.cx, base.cy, brx, bry, blobMorph, t);
-      ctx.fillStyle = 'rgba(192,82,42,0.65)';
+      ctx.fillStyle = 'rgba(58,64,78,0.65)';
       ctx.fill();
       ctx.restore();
 
@@ -489,7 +505,7 @@
       ctx.clip();
       traceBlob(ctx, glass.cx, glass.cy, grx, gry, glassMorph, t);
       ctx.clip();
-      ctx.fillStyle = 'rgba(38,18,6,0.42)';
+      ctx.fillStyle = 'rgba(18,22,34,0.42)';
       ctx.fillRect(0, 0, W, H);
       ctx.restore();
 
