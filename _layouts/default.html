@@ -6,6 +6,7 @@
   <title>{% if page.title %}{{ page.title }} — {% endif %}Vishal Raika</title>
   <meta name="description" content="{{ site.description }}" />
   <meta name="theme-color" content="#EDE8DE" />
+  <script>document.documentElement.classList.add('vr-js');</script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Lora:ital,wght@0,400;0,500;0,600;1,400;1,500&family=DM+Sans:wght@300;400;500&family=Playfair+Display:ital,wght@0,500;0,600;1,400;1,500&display=swap" rel="stylesheet" />
@@ -37,6 +38,15 @@
 </head>
 <body class="{% if page.url == '/' %}is-home{% endif %}{% unless page.url == '/' %} is-inner{% endunless %}">
 
+<div class="vr-ambient" aria-hidden="true">
+  <div class="vr-amb-base"></div>
+  <div class="vr-amb-shift">
+    <i class="vr-orb o1"></i><i class="vr-orb o2"></i><i class="vr-orb o3"></i><i class="vr-orb o4"></i><i class="vr-orb o5"></i>
+  </div>
+  <i class="vr-spot s2"></i><i class="vr-spot s1"></i>
+  <div class="vr-amb-vignette"></div>
+</div>
+
 <nav>
   <div class="nav-logo"></div>
   <ul class="nav-links" data-nav-links>
@@ -54,6 +64,8 @@
   {{ content }}
 </main>
 
+<script src="{{ '/assets/js/motion.js' | relative_url }}" onerror="document.documentElement.classList.remove('vr-js')"></script>
+
 {% if page.url == '/' %}
 <script src="{{ '/assets/js/home-animation.js' | relative_url }}"></script>
 {% endif %}
@@ -69,7 +81,7 @@
 <script>
 (function () {
   var cache = {};
-  var transitionMs = 560;
+  var transitionMs = 320;
   var navOrder = ['/', '/blog', '/frames', '/projects', '/contact', '/resume'];
   var glassRaf = null;
   var currentUrl = window.location.href;
@@ -135,70 +147,9 @@
   }
 
   function initHomeGlass() {
-    var glass = document.getElementById('glass');
-    if (!glass) {
-      if (glassRaf) cancelAnimationFrame(glassRaf);
-      glassRaf = null;
-      return;
-    }
-
-    if (glass.dataset.orbitReady === 'true') return;
-    glass.dataset.orbitReady = 'true';
+    /* the glass lens is drawn inside the home canvas (home-animation.js) */
     if (glassRaf) cancelAnimationFrame(glassRaf);
-
-    var targetAngle = 0, currentAngle = 0, angularVelocity = 0;
-    var SPRING = 0.012, DAMPING = 0.88, BASE_SPEED = 0.008;
-    var last = null;
-
-    function getBlobCenter() {
-      var right = document.querySelector('.vr-home-right');
-      var base = document.querySelector('.vr-base-blob');
-      if (!right) return { x: 300, y: 300 };
-      if (!base) {
-        var r = right.getBoundingClientRect();
-        return { x: r.width * 0.52, y: r.height * 0.50 };
-      }
-      var rr = right.getBoundingClientRect();
-      var br = base.getBoundingClientRect();
-      return {
-        x: br.left - rr.left + br.width * 0.5,
-        y: br.top - rr.top + br.height * 0.5
-      };
-    }
-
-    function orbitRadius(a) {
-      return 155 + 24 * Math.sin(2 * a + 0.5) + 16 * Math.sin(3 * a + 1.2) + 9 * Math.sin(5 * a - 0.8);
-    }
-
-    function tick(ts) {
-      if (!document.body.contains(glass)) {
-        glassRaf = null;
-        return;
-      }
-      if (!last) last = ts;
-      var dt = Math.min(ts - last, 32);
-      last = ts;
-
-      targetAngle += BASE_SPEED * (dt / 16.67);
-      var diff = targetAngle - currentAngle;
-      angularVelocity += diff * SPRING;
-      angularVelocity *= DAMPING;
-      currentAngle += angularVelocity;
-
-      var r = orbitRadius(currentAngle);
-      var c = getBlobCenter();
-      var gw = glass.offsetWidth || 205;
-      var gh = glass.offsetHeight || 185;
-      var x = c.x + r * Math.cos(currentAngle) - gw / 2;
-      var y = c.y + r * Math.sin(currentAngle) - gh / 2;
-      glass.style.left = x + 'px';
-      glass.style.top = y + 'px';
-      glass.style.transform = 'rotate(' + ((currentAngle * 180 / Math.PI) + 90) + 'deg)';
-
-      glassRaf = requestAnimationFrame(tick);
-    }
-
-    glassRaf = requestAnimationFrame(tick);
+    glassRaf = null;
   }
 
   function loadPageScript(url) {
@@ -259,6 +210,11 @@
     oldView.className = 'page-transition-view page-transition-old';
     newView.className = 'page-transition-view page-transition-new';
     oldView.innerHTML = oldContent;
+    var liveCv = mc.querySelector('#home-canvas'), cloneCv = oldView.querySelector('#home-canvas');
+    if (liveCv && cloneCv) {
+      cloneCv.width = liveCv.width; cloneCv.height = liveCv.height;
+      try { cloneCv.getContext('2d').drawImage(liveCv, 0, 0); } catch (e) {}
+    }
     newView.innerHTML = newContent;
 
     mc.style.minHeight = Math.max(mc.offsetHeight, window.innerHeight) + 'px';

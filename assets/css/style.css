@@ -22,12 +22,12 @@
   /* text */
   --text:     #232836;   /* ink   · 12:1 on bg */
   --muted:    #545966;   /* slate→steel · 5.7:1 */
-  --faint:    #626774;   /* deep steel  · 4.6:1 */
+  --faint:    #565B68;   /* deep steel  · AA over the aurora */
 
   /* accents */
   --accent:        #3A404E;   /* slate — links, active nav, primary button */
   --accent-strong: #232836;   /* ink   — hover */
-  --accent2:       #555E73;   /* dusk steel — eyebrows, tags */
+  --accent2:       #48516A;   /* dusk steel — eyebrows, tags (AA over the aurora) */
   --accent-soft:   #CFC6B4;   /* moon, deepened — quotes, fallbacks */
   --bronze:        #736245;   /* warm counterpoint (moon hue, darkened) */
   --on-accent:     #F6F1E7;   /* moon glow — text on dark fills */
@@ -42,8 +42,21 @@
   --haze-rgb:        161, 157, 152;
   --bronze-rgb:      115, 98, 69;
   --glow-rgb:        246, 241, 231;
+  --card-rgb:        248, 245, 239;
 
   --grain-opacity: 0.08;   /* film-grain strength — set to 0 to switch off */
+
+  /* extended atmosphere — same hue family as the anchors (cool 222° / warm 38°) */
+  --dusk-rgb:      118, 134, 170;   /* dusk blue   */
+  --lilac-rgb:     183, 174, 201;   /* lilac mist  */
+  --champagne-rgb: 240, 223, 192;   /* champagne   */
+  --pearl-rgb:     253, 250, 243;   /* pearl       */
+  --blush-rgb:     227, 198, 184;   /* blush dust  */
+
+  /* motion language */
+  --ease:        cubic-bezier(0.22, 1, 0.36, 1);     /* long, silky settle */
+  --ease-out:    cubic-bezier(0.16, 1, 0.3, 1);      /* expo-out entrance  */
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);  /* tiny overshoot     */
 
   --nav-h:    56px;
   --font-mono: 'DM Mono', monospace;
@@ -71,22 +84,102 @@ body {
   min-height: 100vh;
 }
 
-/* Moon haze backdrop — luminous centre, slate edges (echoes the palette
-   gradient: dark · grey · glow · grey · dark). Sits behind all content. */
-body::before {
-  content: '';
+/* ============================================
+   AMBIENT — living moon-haze atmosphere
+   Five soft light orbs drift on incommensurate loops (never visibly repeat),
+   two spotlights trail the cursor, a vignette seats everything.
+   Transform-only animation → GPU compositing, no repaint.
+   ============================================ */
+.vr-ambient {
   position: fixed;
   inset: 0;
   z-index: -1;
+  overflow: hidden;
   pointer-events: none;
-  background:
-    radial-gradient(120% 72% at 50% 40%, rgba(var(--glow-rgb), 0.72) 0%, rgba(var(--glow-rgb), 0) 64%),
-    linear-gradient(180deg,
-      rgba(var(--steel-rgb), 0.08) 0%,
-      rgba(var(--steel-rgb), 0) 26%,
-      rgba(var(--steel-rgb), 0) 72%,
-      rgba(var(--accent-rgb), 0.07) 100%);
+  contain: layout paint;
 }
+
+.vr-amb-base {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(180deg, #E5E3DE 0%, #EEE9DF 34%, #ECE5D9 68%, #DFDCD6 100%);
+}
+
+.vr-amb-shift {
+  position: absolute;
+  inset: 0;
+  transition: transform 2.4s var(--ease);
+  will-change: transform;
+}
+body.is-inner .vr-amb-shift { transform: translate3d(-7vw, 5vh, 0) scale(1.06); }
+
+.vr-orb {
+  position: absolute;
+  display: block;
+  border-radius: 50%;
+  will-change: transform;
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
+  animation-direction: alternate;
+}
+.vr-orb.o1 { /* dusk blue, upper left */
+  width: 82vmax; height: 82vmax; left: -30vmax; top: -34vmax;
+  background: radial-gradient(closest-side, rgba(var(--dusk-rgb), 0.42), rgba(var(--dusk-rgb), 0.16) 55%, rgba(var(--dusk-rgb), 0));
+  animation-name: orbA; animation-duration: 41s;
+}
+.vr-orb.o2 { /* champagne glow, behind the hero visual */
+  width: 74vmax; height: 74vmax; right: -24vmax; top: -6vmax;
+  background: radial-gradient(closest-side, rgba(var(--pearl-rgb), 0.95), rgba(var(--champagne-rgb), 0.55) 48%, rgba(var(--champagne-rgb), 0));
+  animation-name: orbB; animation-duration: 53s;
+}
+.vr-orb.o3 { /* lilac mist, lower left */
+  width: 68vmax; height: 68vmax; left: -22vmax; bottom: -34vmax;
+  background: radial-gradient(closest-side, rgba(var(--lilac-rgb), 0.40), rgba(var(--lilac-rgb), 0.14) 55%, rgba(var(--lilac-rgb), 0));
+  animation-name: orbC; animation-duration: 67s;
+}
+.vr-orb.o4 { /* slate depth, lower right */
+  width: 86vmax; height: 86vmax; right: -34vmax; bottom: -48vmax;
+  background: radial-gradient(closest-side, rgba(var(--accent-rgb), 0.30), rgba(var(--accent-rgb), 0.10) 55%, rgba(var(--accent-rgb), 0));
+  animation-name: orbD; animation-duration: 47s;
+}
+.vr-orb.o5 { /* blush warmth, centre low */
+  width: 52vmax; height: 52vmax; left: 28vw; bottom: -22vmax;
+  background: radial-gradient(closest-side, rgba(var(--blush-rgb), 0.40), rgba(var(--blush-rgb), 0));
+  animation-name: orbE; animation-duration: 59s;
+}
+
+@keyframes orbA { from { transform: translate3d(-4vw, -3vh, 0) scale(1); }    to { transform: translate3d(9vw, 8vh, 0) scale(1.16); } }
+@keyframes orbB { from { transform: translate3d(5vw, 4vh, 0) scale(1.08); }   to { transform: translate3d(-9vw, -3vh, 0) scale(0.94); } }
+@keyframes orbC { from { transform: translate3d(-3vw, 5vh, 0) scale(0.96); }  to { transform: translate3d(12vw, -7vh, 0) scale(1.14); } }
+@keyframes orbD { from { transform: translate3d(4vw, 3vh, 0) scale(1.1); }    to { transform: translate3d(-10vw, -6vh, 0) scale(0.92); } }
+@keyframes orbE { from { transform: translate3d(-8vw, 2vh, 0) scale(0.9); }   to { transform: translate3d(9vw, -5vh, 0) scale(1.2); } }
+
+.vr-spot {
+  position: absolute;
+  left: 0; top: 0;
+  display: block;
+  border-radius: 50%;
+  opacity: 0;
+  transition: opacity 1.2s var(--ease);
+  will-change: transform, opacity;
+}
+.vr-spot.s1 { width: 62vmin; height: 62vmin; margin: -31vmin 0 0 -31vmin;
+  background: radial-gradient(closest-side, rgba(var(--pearl-rgb), 0.62), rgba(var(--pearl-rgb), 0)); }
+.vr-spot.s2 { width: 90vmin; height: 90vmin; margin: -45vmin 0 0 -45vmin;
+  background: radial-gradient(closest-side, rgba(var(--dusk-rgb), 0.20), rgba(var(--dusk-rgb), 0)); }
+.vr-ambient.has-pointer .vr-spot { opacity: 1; }
+
+.vr-amb-vignette {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(130% 95% at 50% 42%, rgba(var(--ink-rgb), 0) 55%, rgba(var(--ink-rgb), 0.10) 100%);
+}
+
+/* soft arrival on first load */
+html.vr-js .vr-ambient { animation: ambIn 2.2s var(--ease) both; }
+@keyframes ambIn { from { opacity: 0; transform: scale(1.04); } to { opacity: 1; transform: none; } }
 
 /* Film grain — static, decorative, no blend-mode so it stays cheap. */
 body::after {
@@ -198,9 +291,22 @@ nav {
   align-items: center;
   justify-content: space-between;
   padding: 0 2rem;
-  background: rgba(var(--bg-rgb), 0.80);
-  backdrop-filter: blur(12px);
-  border-bottom: 1px solid var(--border);
+  background: rgba(var(--bg-rgb), 0.58);
+  -webkit-backdrop-filter: blur(18px) saturate(1.35);
+  backdrop-filter: blur(18px) saturate(1.35);
+  border-bottom: 1px solid rgba(var(--steel-rgb), 0.18);
+  box-shadow: inset 0 -1px 0 rgba(var(--pearl-rgb), 0.55), 0 12px 32px -22px rgba(var(--ink-rgb), 0);
+  transition: background 0.5s var(--ease), box-shadow 0.5s var(--ease), border-color 0.5s var(--ease);
+}
+nav.is-scrolled {
+  background: rgba(var(--bg-rgb), 0.82);
+  border-bottom-color: rgba(var(--steel-rgb), 0.26);
+  box-shadow: inset 0 -1px 0 rgba(var(--pearl-rgb), 0.55), 0 14px 34px -20px rgba(var(--ink-rgb), 0.38);
+}
+html.vr-js nav { animation: navIn 1.2s var(--ease-out) 0.05s both; }
+@keyframes navIn {
+  from { opacity: 0; transform: translate3d(0, -14px, 0); }
+  to   { opacity: 1; transform: none; }
 }
 
 .nav-logo {
@@ -225,14 +331,32 @@ nav {
   text-decoration: none;
   padding: 0.4rem 0.75rem;
   border-radius: 6px;
-  transition: color 0.22s ease, background 0.22s ease;
+  transition: color 0.3s var(--ease), transform 0.4s var(--ease);
   letter-spacing: 0.02em;
 }
 
-.nav-link:hover {
-  color: var(--accent);
-  background: rgba(var(--accent-rgb), 0.07);
+.nav-link:hover { color: var(--accent-strong); }
+.nav-link:active { transform: scale(0.95); }
+
+/* lens pill that glides between links (positioned by motion.js) */
+.nav-hover {
+  position: absolute;
+  left: 0; top: 0;
+  z-index: 0;
+  display: block;
+  width: 0; height: 0;
+  border-radius: 8px;
+  background: linear-gradient(180deg, rgba(var(--pearl-rgb), 0.85), rgba(var(--pearl-rgb), 0.38));
+  box-shadow: 0 1px 0 rgba(var(--pearl-rgb), 0.9) inset, 0 6px 18px -8px rgba(var(--ink-rgb), 0.28);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    transform 0.5s var(--ease),
+    width 0.5s var(--ease),
+    height 0.5s var(--ease),
+    opacity 0.3s ease;
 }
+.nav-hover.on { opacity: 1; }
 
 .nav-link.active {
   color: var(--accent);
@@ -401,24 +525,60 @@ main {
    BLOG CARDS — collapsible
    ============================================ */
 .blog-card {
-  background: var(--card);
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-rows: auto 0fr;            /* 0fr → 1fr animates the open/close */
+  background: rgba(var(--card-rgb), 0.86);
   border: 1.5px solid var(--border);
   border-radius: 18px;
   margin-bottom: 1.25rem;
   overflow: hidden;
-  transition: box-shadow 0.2s, border-color 0.2s;
+  transition:
+    grid-template-rows 0.75s var(--ease),
+    box-shadow 0.5s var(--ease),
+    border-color 0.5s var(--ease),
+    opacity 0.9s var(--ease) var(--d, 0s),
+    transform 0.7s var(--ease) var(--d, 0s);
 }
 
 .blog-card:hover {
-  box-shadow: 0 4px 20px rgba(var(--ink-rgb), 0.07);
+  transform: translate3d(0, -2px, 0);
+  box-shadow: 0 22px 46px -26px rgba(var(--ink-rgb), 0.36), 0 1px 0 rgba(var(--pearl-rgb), 0.9) inset;
   border-color: var(--border-hover);
+}
+
+/* a pool of light that follows the pointer (--mx/--my set by motion.js) */
+.blog-card::before,
+.contact-info::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.6s var(--ease);
+  background: radial-gradient(440px circle at var(--mx, 50%) var(--my, 0%),
+    rgba(var(--pearl-rgb), 0.95), rgba(var(--pearl-rgb), 0) 62%);
+}
+.blog-card:hover::before,
+.contact-info:hover::before { opacity: 1; }
+
+/* filtering: cards return with a soft pop */
+.blog-card.vr-pop { animation: cardPop 0.7s var(--ease) both; }
+@keyframes cardPop {
+  from { opacity: 0; transform: translate3d(0, 14px, 0) scale(0.985); }
+  to   { opacity: 1; transform: none; }
 }
 
 .blog-card-header {
   padding: 1.5rem 1.75rem 1.25rem;
   cursor: pointer;
   user-select: none;
+  transition: background 0.4s var(--ease);
 }
+.blog-card-header:active { background: rgba(var(--accent-rgb), 0.035); }
 
 .blog-card-meta-row {
   display: flex;
@@ -535,7 +695,7 @@ main {
 .chevron {
   width: 18px;
   height: 18px;
-  transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: transform 0.65s var(--ease-spring);
   display: block;
 }
 
@@ -543,20 +703,49 @@ main {
   font-size: 0.9rem;
   color: var(--muted);
   line-height: 1.6;
+  max-height: 9em;
+  overflow: hidden;
+  transition: max-height 0.7s var(--ease), opacity 0.45s var(--ease);
 }
 
 /* expanded state */
+.blog-card[data-expanded="true"] { grid-template-rows: auto 1fr; }
+
 .blog-card[data-expanded="true"] .chevron {
   transform: rotate(180deg);
 }
 
 .blog-card[data-expanded="true"] .blog-preview {
-  display: none;
+  max-height: 0;
+  opacity: 0;
 }
 
-/* collapsed state */
-.blog-card[data-expanded="false"] .blog-content {
-  display: none;
+/* collapsed state — kept in layout (0fr row) so the open/close can animate */
+.blog-card > .blog-content {
+  min-height: 0;
+  overflow: hidden;
+  padding: 0 1.75rem;
+  border-top: none;
+  visibility: hidden;
+  opacity: 0;
+  transition: opacity 0.45s var(--ease), visibility 0s linear 0.75s;
+}
+.blog-card[data-expanded="true"] > .blog-content {
+  visibility: visible;
+  opacity: 1;
+  transition: opacity 0.8s var(--ease) 0.14s, visibility 0s;
+}
+.blog-card > .blog-content::before {       /* the hairline + top breathing room */
+  content: '';
+  display: block;
+  height: 1px;
+  background: var(--border);
+  margin: 0 -1.75rem 1.5rem;
+}
+.blog-card > .blog-content::after {        /* bottom breathing room */
+  content: '';
+  display: block;
+  height: 1.75rem;
 }
 
 .blog-content {
@@ -904,6 +1093,9 @@ main {
 
   .blog-card-header { padding: 1.1rem 1.1rem 0.9rem; }
   .blog-content { padding: 1.1rem; }
+  .blog-card > .blog-content { padding: 0 1.1rem; }
+  .blog-card > .blog-content::before { margin: 0 -1.1rem 1.1rem; }
+  .blog-card > .blog-content::after { height: 1.1rem; }
   .blog-title { font-size: 1.05rem; }
 
   .blog-toggle-btn,
@@ -963,10 +1155,71 @@ main {
   color: var(--text);
 }
 
-.vr-title span {
-  color: var(--steel);
+/* each line sits in a clipping mask; the word rises through it on entrance */
+.vr-title .vr-line {
+  display: inline-block;
+  clip-path: inset(-0.32em -0.2em -0.03em -0.2em);
+}
+.vr-title .vr-word {
+  display: inline-block;
+  transform-origin: 0 100%;
+}
+.vr-title .vr-surname {
+  color: #646977;           /* steel, deepened for display-size contrast over the aurora */
   font-style: italic;
   font-weight: 400;
+}
+
+/* a slow band of light travels across the name every so often */
+@supports ((-webkit-background-clip: text) or (background-clip: text)) {
+  .vr-title .vr-word {
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-size: 260% 100%;
+    background-position: 100% 0;
+  }
+  .vr-title .vr-word:not(.vr-surname) {
+    background-image: linear-gradient(100deg, var(--ink) 0%, var(--ink) 41%, #55658A 50%, var(--ink) 59%, var(--ink) 100%);
+  }
+  .vr-title .vr-surname {
+    background-image: linear-gradient(100deg, #646977 0%, #646977 41%, #B4C0DC 50%, #646977 59%, #646977 100%);
+  }
+}
+@keyframes vrSheen {
+  0%, 58% { background-position: 100% 0; }
+  100%    { background-position: 0% 0; }
+}
+
+/* ---- hero entrance (state class `is-in` is added by motion.js) ---- */
+html.vr-js .vr-home:not(.is-in) .vr-word { opacity: 0; transform: translate3d(0, 115%, 0); }
+html.vr-js .vr-home:not(.is-in) .vr-discipline,
+html.vr-js .vr-home:not(.is-in) .vr-bio p { opacity: 0; }
+html.vr-js .vr-home:not(.is-in) .vr-discipline::before { transform: scaleX(0); }
+
+.vr-home.is-in .vr-word {
+  animation:
+    vrWordIn 1.5s var(--ease-out) var(--wd, 0.14s) both,
+    vrSheen 13s ease-in-out calc(var(--wd, 0.14s) + 3.2s) infinite;
+}
+.vr-home.is-in .vr-surname { --wd: 0.3s; }
+.vr-home.is-in .vr-discipline { animation: vrRise 1s var(--ease) 0.66s both; }
+.vr-home.is-in .vr-discipline::before { animation: vrLine 1.2s var(--ease) 0.78s both; }
+.vr-home.is-in .vr-bio p:nth-of-type(1) { animation: vrRise 1.1s var(--ease) 0.86s both; }
+.vr-home.is-in .vr-bio p:nth-of-type(2) { animation: vrRise 1.1s var(--ease) 1.02s both; }
+
+@keyframes vrWordIn {
+  0%   { opacity: 0; transform: translate3d(0, 115%, 0) rotate(1.8deg); filter: blur(10px); }
+  45%  { opacity: 1; }
+  100% { opacity: 1; transform: none; filter: none; }
+}
+@keyframes vrRise {
+  from { opacity: 0; transform: translate3d(0, 16px, 0); filter: blur(6px); }
+  to   { opacity: 1; transform: none; filter: none; }
+}
+@keyframes vrLine {
+  from { transform: scaleX(0); }
+  to   { transform: scaleX(1); }
 }
 
 .vr-discipline {
@@ -987,6 +1240,7 @@ main {
   background: rgba(var(--steel-rgb), 0.45);
   margin-right: 0.8rem;
   vertical-align: middle;
+  transform-origin: left center;
 }
 
 .vr-bio {
@@ -1436,32 +1690,7 @@ main {
   line-height: 1.4;
 }
 
-/* Staggered fade-in on load */
-.frame-item {
-  animation: frameReveal 0.6s cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.frame-item:nth-child(1)  { animation-delay: 0.05s; }
-.frame-item:nth-child(2)  { animation-delay: 0.10s; }
-.frame-item:nth-child(3)  { animation-delay: 0.15s; }
-.frame-item:nth-child(4)  { animation-delay: 0.20s; }
-.frame-item:nth-child(5)  { animation-delay: 0.25s; }
-.frame-item:nth-child(6)  { animation-delay: 0.30s; }
-.frame-item:nth-child(7)  { animation-delay: 0.35s; }
-.frame-item:nth-child(8)  { animation-delay: 0.38s; }
-.frame-item:nth-child(9)  { animation-delay: 0.40s; }
-.frame-item:nth-child(n+10) { animation-delay: 0.42s; }
-
-@keyframes frameReveal {
-  from {
-    opacity: 0;
-    transform: translateY(13px); /* fib: 13 */
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
+/* (entrance handled by the shared reveal system — see MOTION LAYER) */
 
 /* ── Tablet: keep 2 cols but tighten spacing ── */
 @media (max-width: 720px) {
@@ -1576,4 +1805,193 @@ main {
 
 @media (max-width: 640px) {
   .project-cover { aspect-ratio: 16 / 10; }
+}
+
+/* ============================================================
+   MOTION LAYER — reveals, transitions, hover / press / focus
+   Every animation here is transform / opacity / filter only.
+   ============================================================ */
+
+/* ---- scroll + page-change reveals (state class `vr-in` set by motion.js) ---- */
+html.vr-js :is(.page-header, .search-system, .wip-container, .contact-info, .frame-item, .project-cover-full, .blog-card):not(.vr-in) {
+  opacity: 0;
+  transform: translate3d(0, 26px, 0);
+}
+html.vr-js .page-header:not(.vr-in) { filter: blur(7px); }
+html.vr-js :is(.page-header, .search-system, .wip-container, .frame-item, .project-cover-full) {
+  transition:
+    opacity 0.95s var(--ease) var(--d, 0s),
+    transform 0.95s var(--ease) var(--d, 0s),
+    filter 0.95s var(--ease) var(--d, 0s);
+}
+html.vr-js .contact-info {
+  transition:
+    opacity 0.95s var(--ease) var(--d, 0s),
+    transform 0.95s var(--ease) var(--d, 0s),
+    box-shadow 0.5s var(--ease);
+}
+
+/* ---- page-to-page: the outgoing view dissolves and drifts away ---- */
+.page-transition-view {
+  transition: transform 320ms var(--ease), opacity 250ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+.page-transition-old { animation: vrPageOut 300ms cubic-bezier(0.4, 0, 0.2, 1) both; }
+@keyframes vrPageOut {
+  from { filter: blur(0); }
+  to   { filter: blur(8px); }
+}
+
+/* ---- press ripples (spans created by motion.js) ---- */
+.panel-btn, .vr-chip, .project-link-pill, .btn, .contact-link-item {
+  position: relative;
+  overflow: hidden;
+}
+.vr-ripple {
+  position: absolute;
+  border-radius: 50%;
+  pointer-events: none;
+  transform: scale(0);
+  background: radial-gradient(circle, rgba(var(--accent-rgb), 0.22) 0%, rgba(var(--accent-rgb), 0.10) 45%, rgba(var(--accent-rgb), 0) 70%);
+  animation: vrRipple 0.85s var(--ease) forwards;
+}
+@keyframes vrRipple {
+  0%   { transform: scale(0); opacity: 1; }
+  100% { transform: scale(1); opacity: 0; }
+}
+
+/* ---- buttons, chips, pills: lift on hover, settle on press ---- */
+.vr-chip, .panel-btn, .project-link-pill, .btn {
+  transition:
+    transform 0.5s var(--ease),
+    box-shadow 0.5s var(--ease),
+    background 0.35s var(--ease),
+    border-color 0.35s var(--ease),
+    color 0.35s var(--ease);
+}
+.vr-chip:hover, .panel-btn:hover, .project-link-pill:hover {
+  transform: translate3d(0, -1px, 0);
+  box-shadow: 0 10px 22px -14px rgba(var(--ink-rgb), 0.45);
+}
+.vr-chip:active, .panel-btn:active, .project-link-pill:active, .btn:active {
+  transform: scale(0.955);
+  transition-duration: 0.12s;
+}
+.btn-primary { box-shadow: 0 10px 26px -14px rgba(var(--ink-rgb), 0.6); }
+.btn-primary:hover { box-shadow: 0 16px 34px -14px rgba(var(--ink-rgb), 0.7); }
+
+.vr-chip.sort-active, .vr-chip.tag-active { animation: chipPop 0.6s var(--ease-spring); }
+@keyframes chipPop {
+  0%   { transform: scale(0.9); }
+  60%  { transform: scale(1.06); }
+  100% { transform: scale(1); }
+}
+.panel-btn .vr-chevron { transition: transform 0.6s var(--ease-spring); }
+
+/* ---- icon buttons ---- */
+.blog-toggle-btn, .blog-share-btn, .project-github-btn, .project-demo-btn {
+  border-radius: 9px;
+  transition: color 0.3s var(--ease), background 0.35s var(--ease), transform 0.45s var(--ease-spring);
+}
+.blog-toggle-btn:hover, .blog-share-btn:hover, .project-github-btn:hover, .project-demo-btn:hover {
+  background: rgba(var(--accent-rgb), 0.075);
+}
+.blog-toggle-btn:active, .blog-share-btn:active, .project-github-btn:active, .project-demo-btn:active {
+  transform: scale(0.84);
+  transition-duration: 0.1s;
+}
+.blog-share-btn.copied svg { animation: iconPop 0.55s var(--ease-spring); }
+@keyframes iconPop {
+  0% { transform: scale(0.7); } 55% { transform: scale(1.25); } 100% { transform: scale(1); }
+}
+
+/* ---- search ---- */
+.search-bar {
+  background: rgba(var(--card-rgb), 0.86);
+  transition: border-color 0.4s var(--ease), box-shadow 0.55s var(--ease), transform 0.55s var(--ease);
+}
+.search-bar:focus-within {
+  transform: translate3d(0, -1px, 0);
+  box-shadow: 0 0 0 4px rgba(var(--accent-rgb), 0.07), 0 16px 36px -18px rgba(var(--ink-rgb), 0.4);
+}
+.search-bar svg { transition: color 0.3s var(--ease), transform 0.6s var(--ease-spring); }
+.search-bar:focus-within svg { color: var(--accent); transform: scale(1.14) rotate(-8deg); }
+.search-bar input:focus-visible { outline: none; }
+
+/* ---- links inside writing: underline sweeps in ---- */
+.blog-content a {
+  border-bottom: none;
+  padding-bottom: 1px;
+  background:
+    linear-gradient(currentColor, currentColor) left 100% / 0% 1px no-repeat,
+    linear-gradient(rgba(var(--accent-rgb), 0.32), rgba(var(--accent-rgb), 0.32)) left 100% / 100% 1px no-repeat;
+  transition: background-size 0.6s var(--ease), color 0.3s var(--ease);
+}
+.blog-content a:hover { background-size: 100% 1px, 100% 1px; }
+
+/* ---- accessible, quiet focus ring ---- */
+a:focus-visible, button:focus-visible {
+  outline: 2px solid rgba(var(--accent-rgb), 0.5);
+  outline-offset: 3px;
+  border-radius: 8px;
+}
+
+/* ---- contact ---- */
+.contact-info {
+  position: relative;
+  isolation: isolate;
+  background: rgba(var(--card-rgb), 0.86);
+}
+.contact-info:hover { box-shadow: 0 24px 50px -30px rgba(var(--ink-rgb), 0.35); }
+.contact-link-item {
+  transition:
+    transform 0.55s var(--ease), background 0.4s var(--ease),
+    border-color 0.4s var(--ease), color 0.4s var(--ease), box-shadow 0.55s var(--ease);
+}
+.contact-link-item:hover {
+  background: linear-gradient(90deg, rgba(var(--pearl-rgb), 0.9), rgba(var(--pearl-rgb), 0.3));
+  box-shadow: 0 12px 28px -18px rgba(var(--ink-rgb), 0.4);
+  transform: translate3d(4px, 0, 0);
+}
+.contact-link-item:active { transform: translate3d(4px, 0, 0) scale(0.985); transition-duration: 0.12s; }
+.contact-link-label { transition: color 0.4s var(--ease); }
+.contact-link-item:hover .contact-link-label { color: var(--accent2); }
+
+.qr-image {
+  transition: transform 0.9s var(--ease), box-shadow 0.9s var(--ease);
+}
+.qr-image:hover {
+  transform: translate3d(0, -5px, 0) scale(1.03);
+  box-shadow: 0 30px 56px -26px rgba(var(--ink-rgb), 0.5);
+}
+
+/* ---- frames: depth, lift and a slow lens-like push-in ---- */
+.frame-img-wrap {
+  box-shadow: 0 1px 0 rgba(var(--pearl-rgb), 0.6) inset, 0 16px 34px -24px rgba(var(--ink-rgb), 0.4);
+  transition: box-shadow 0.9s var(--ease), transform 0.9s var(--ease);
+}
+.frame-item:hover .frame-img-wrap {
+  box-shadow: 0 34px 64px -30px rgba(var(--ink-rgb), 0.6);
+  transform: translate3d(0, -4px, 0);
+}
+.frame-img-wrap img {
+  transition: transform 1.3s var(--ease), filter 0.9s var(--ease);
+}
+.frame-item:hover .frame-img-wrap img { transform: scale(1.05); }
+.frame-overlay { transition: opacity 0.6s var(--ease), transform 0.7s var(--ease); }
+
+/* ---- project covers ---- */
+.project-cover img { transition: transform 1.2s var(--ease); }
+.blog-card:hover .project-cover img { transform: scale(1.04); }
+
+/* ---- respect reduced-motion: keep the colour and depth, drop the movement ---- */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+    scroll-behavior: auto !important;
+  }
+  .vr-orb { animation: none !important; }
 }

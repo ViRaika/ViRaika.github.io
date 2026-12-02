@@ -1,546 +1,511 @@
+/* ============================================================
+   home-animation.js — living moon-haze terrain
+   A drifting Gaussian-mixture surface (probability density) drawn as
+   perspective ridgelines, with a spring-driven liquid-glass lens that
+   magnifies the underlying mesh. Cursor raises a swell, clicks send a
+   ripple. Everything is vector / gradient — no blur filters.
+   ============================================================ */
 (function () {
   if (window.__vrHomeTerrainStop) window.__vrHomeTerrainStop();
 
   var canvas = document.getElementById('home-canvas');
   if (!canvas) return;
-
   var ctx = canvas.getContext('2d', { alpha: true });
-  var terrainCanvas = document.createElement('canvas');
-  var terrainCtx = terrainCanvas.getContext('2d', { alpha: true });
-  var fadeCanvas = document.createElement('canvas');
-  var fadeCtx = fadeCanvas.getContext('2d', { alpha: true });
-  // Offscreen buffer for soft-edge blob compositing (fixes hard clip edge under blur)
-  var blobSoftCanvas = document.createElement('canvas');
-  var blobSoftCtx = blobSoftCanvas.getContext('2d', { alpha: true });
+  var home = canvas.closest ? canvas.closest('.vr-home') : null;
+  var reduceMq = window.matchMedia('(prefers-reduced-motion: reduce)');
+  var reduced = reduceMq.matches;
+  var gated = document.documentElement.classList.contains('vr-js');
 
-  var raf = 0;
-  var resizeTimer = 0;
+  var PI = Math.PI, TAU = PI * 2;
+  var raf = 0, resizeTimer = 0, paused = false;
   var W = 1, H = 1, DPR = 1;
-  var GRID = 34;
-  var start = 0;
-  var paused = false;
-  var cells = [];
+  var started = !gated, tStart = 0, simT = reduced ? 9 : 0, lastTs = 0;
+  var quality = 0, ftSum = 0, ftN = 0;
 
-  function seededRand(seed) {
-    var s = seed >>> 0;
-    return function () {
-      s ^= s << 13; s ^= s >> 17; s ^= s << 5;
-      return (s >>> 0) / 4294967295;
-    };
+  /* ── palette (Moon haze + atmosphere) ── */
+  var INK = '35,40,54', PEARL = '253,250,243', CHAMP = '240,223,192',
+      DUSK = '118,134,170', SLATE = '58,64,78', BLUSH = '227,198,184';
+
+  /* ── helpers ── */
+  function clamp(x, a, b) { return x < a ? a : x > b ? b : x; }
+  function sstep(a, b, x) { x = clamp((x - a) / (b - a), 0, 1); return x * x * (3 - 2 * x); }
+  function easeOut(x) { x = clamp(x, 0, 1); return 1 - Math.pow(1 - x, 3); }
+  function easeOutBack(x) { x = clamp(x, 0, 1); var c = 1.9; return 1 + (c + 1) * Math.pow(x - 1, 3) + c * Math.pow(x - 1, 2); }
+  function seeded(seed) { var s = seed >>> 0; return function () { s ^= s << 13; s ^= s >> 17; s ^= s << 5; return (s >>> 0) / 4294967295; }; }
+
+  /* ── the terrain: a mixture of drifting Gaussians ── */
+  var rng = seeded(137), peaks = [];
+  [[0.50, 0.46, 1.00, 0.14], [0.28, 0.35, 0.62, 0.10], [0.70, 0.30, 0.48, 0.09], [0.65, 0.65, 0.55, 0.11],
+   [0.32, 0.68, 0.40, 0.08], [0.82, 0.52, 0.30, 0.07], [0.18, 0.55, 0.28, 0.07]].forEach(function (a) {
+    peaks.push({ x: a[0], z: a[1], amp: a[2], sig: a[3], main: 1 });
+  });
+  for (var pi = 0; pi < 10; pi++) {
+    peaks.push({ x: 0.08 + rng() * 0.84, z: 0.08 + rng() * 0.84, amp: 0.10 + rng() * 0.16, sig: 0.04 + rng() * 0.05, main: 0 });
   }
+  peaks.forEach(function (p) {
+    var k = p.main ? 0.55 : 1;
+    p.ph = rng() * TAU; p.pa = rng() * TAU;
+    p.fx = 0.07 + rng() * 0.09; p.fz = 0.06 + rng() * 0.08; p.fa = 0.22 + rng() * 0.3;
+    p.ax = (0.035 + rng() * 0.05) * k; p.az = (0.03 + rng() * 0.045) * k;
+  });
+  var NP = peaks.length;
+  var pkX = new Float32Array(NP), pkZ = new Float32Array(NP), pkA = new Float32Array(NP), pkI = new Float32Array(NP);
 
-  var rng = seededRand(137);
+  /* ── geometry (set in layout()) ── */
+  var zNear = 1, zFar = 3.4, sFar = zNear / zFar;
+  var cx, cy, Wt, spanY, yH, K, peakPx, R, N;
+  var U, ENV, PX, PY, RB, ROWS_S;           // sample tables + projected points
+  var actF = new Float32Array(NP), actX = new Float32Array(NP), actI = new Float32Array(NP);
+  var LEVELS = [{ rows: 58, samples: 124, dpr: 2 }, { rows: 46, samples: 96, dpr: 1.5 }, { rows: 36, samples: 72, dpr: 1.25 }];
 
-  var peaks = [
-    { x: 0.50, y: 0.46, amp: 1.00, sig: 0.14 },
-    { x: 0.28, y: 0.35, amp: 0.62, sig: 0.10 },
-    { x: 0.70, y: 0.30, amp: 0.48, sig: 0.09 },
-    { x: 0.65, y: 0.65, amp: 0.55, sig: 0.11 },
-    { x: 0.32, y: 0.68, amp: 0.40, sig: 0.08 },
-    { x: 0.82, y: 0.52, amp: 0.30, sig: 0.07 },
-    { x: 0.18, y: 0.55, amp: 0.28, sig: 0.07 }
-  ];
-  for (var i = 0; i < 10; i++) {
-    peaks.push({ x: 0.08+rng()*0.84, y: 0.08+rng()*0.84, amp: 0.08+rng()*0.14, sig: 0.04+rng()*0.05 });
-  }
-  for (var p = 0; p < peaks.length; p++) {
-    peaks[p].phase = rng() * Math.PI * 2;
-    peaks[p].driftA = 0.006 + rng() * 0.010;
-    peaks[p].driftB = 0.006 + rng() * 0.010;
-    peaks[p].driftSx = 0.105 + rng() * 0.065;
-    peaks[p].driftSy = 0.095 + rng() * 0.060;
-    peaks[p].widthPhase = rng() * Math.PI * 2;
-  }
-
-  var blobMorph = [
-    { amp: 0.07, freq: 2, sp: 0.16, ph: 0.0 },
-    { amp: 0.04, freq: 3, sp: 0.10, ph: 1.5 },
-    { amp: 0.02, freq: 5, sp: 0.07, ph: 2.9 }
-  ];
-  var glassMorph = [
-    { amp: 0.08, freq: 2, sp: 0.18, ph: 2.4 },
-    { amp: 0.04, freq: 3, sp: 0.12, ph: 0.6 }
-  ];
-
-  function rebuildCells() {
-    cells = [];
-    // PAD extends the grid 4 cells beyond [0,1] on every side.
-    // This ensures terrain fills the full blob even at morph extremes,
-    // and the 128→90 "plain then clipped" pattern holds: outer cells
-    // (u/v < 0 or > 1) have surfaceHeight ≈ 0 so they render as flat
-    // dark base — invisible under the blob's soft edge mask.
-    var PAD = 8;
-    var TOTAL = GRID + PAD * 2;
-    for (var j = 0; j < TOTAL; j++) {
-      for (var ii = 0; ii < TOTAL; ii++) {
-        var u0 = (ii - PAD) / GRID;
-        var v0 = (j  - PAD) / GRID;
-        cells.push({ u0: u0, v0: v0, u1: u0 + 1/GRID, v1: v0 + 1/GRID, depth: ii + j });
-      }
-    }
-    cells.sort(function(a,b){ return a.depth - b.depth; });
-  }
-
-  function resize() {
+  function layout() {
     var rect = canvas.getBoundingClientRect();
-    W = Math.max(1, rect.width);
-    H = Math.max(1, rect.height);
-    DPR = Math.min(window.devicePixelRatio || 1, window.innerWidth < 768 ? 1.35 : 1.75);
-    GRID = window.innerWidth < 768 ? 24 : 34;
-
-    canvas.width = Math.round(W * DPR);
-    canvas.height = Math.round(H * DPR);
-    terrainCanvas.width = canvas.width;
-    terrainCanvas.height = canvas.height;
-    fadeCanvas.width = canvas.width;
-    fadeCanvas.height = canvas.height;
-    blobSoftCanvas.width = canvas.width;
-    blobSoftCanvas.height = canvas.height;
-
+    W = Math.max(1, rect.width); H = Math.max(1, rect.height);
+    var lv = LEVELS[quality];
+    if (window.innerWidth < 768 && quality === 0) lv = LEVELS[1];   // lighter on phones
+    R = lv.rows; N = lv.samples;
+    DPR = Math.min(window.devicePixelRatio || 1, lv.dpr);
+    canvas.width = Math.round(W * DPR); canvas.height = Math.round(H * DPR);
     ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-    terrainCtx.setTransform(DPR, 0, 0, DPR, 0, 0);
-    fadeCtx.setTransform(DPR, 0, 0, DPR, 0, 0);
-    blobSoftCtx.setTransform(DPR, 0, 0, DPR, 0, 0);
-    rebuildCells();
+
+    var narrow = W < 520;
+    Wt = Math.min(W * (narrow ? 1.04 : 0.98), 840);
+    spanY = Math.min(H * (narrow ? 0.46 : 0.50), 450);
+    cx = W * 0.5; cy = H * 0.5;
+    var yNear = cy + spanY * 0.58;
+    K = spanY / (1 - sFar);
+    yH = yNear - K;
+    peakPx = spanY * 0.64;
+
+    U = new Float32Array(N + 1); ENV = new Float32Array(N + 1);
+    for (var i = 0; i <= N; i++) { U[i] = i / N; ENV[i] = Math.pow(Math.sin(PI * U[i]), 0.6); }
+    PX = new Float32Array(R * (N + 1)); PY = new Float32Array(R * (N + 1));
+    RB = new Float32Array(R); ROWS_S = new Float32Array(R);
   }
 
-  function localRect(selector, fallback) {
-    var el = document.querySelector(selector);
-    if (!el) return fallback;
-    var er = el.getBoundingClientRect();
-    var cr = canvas.getBoundingClientRect();
-    return { x: er.left-cr.left, y: er.top-cr.top, w: er.width, h: er.height,
-             cx: er.left-cr.left+er.width*0.5, cy: er.top-cr.top+er.height*0.5 };
+  /* screen → terrain coordinates (inverse of the baseline projection) */
+  function toTerrain(px, py) {
+    var s = clamp((py - yH) / K, sFar, 1);
+    var z = zNear / s;
+    return { u: clamp((px - cx) / (Wt * s) + 0.5, 0.02, 0.98), v: clamp((z - zFar) / (zNear - zFar), 0.02, 0.98) };
   }
 
-  function baseGeometry() {
-    var s = Math.min(H * 0.54, 460);
-    return localRect('.vr-base-blob', {
-      x: W*0.52-s*0.5, y: H*0.50-s*0.5, w: s, h: s, cx: W*0.52, cy: H*0.50
-    });
-  }
+  /* ── interaction state ── */
+  var ptr = { x: 0, y: 0, seen: false, last: -1e9, touch: false };
+  var follow = 0, camX = 0, camY = 0;
+  var lens = { x: 0, y: 0, vx: 0, vy: 0, init: false, pulse: 0, pv: 0, ang: -2.2 };
+  var bump = { u: 0.5, v: 0.5, amp: 0 };
+  var ripples = [];
 
-  function glassGeometry(t, base) {
-    var w = window.innerWidth < 900 ? 130 : 205;
-    var h = window.innerWidth < 900 ? 118 : 185;
-    // Clamp drift so glass never leaves terrain
-    var rawDx = W * 0.07 * Math.sin(t * 0.24 + 1.6);
-    var rawDy = H * 0.06 * Math.cos(t * 0.20 + 0.9);
-    var blobR = Math.min(base.w, base.h) * 0.40;
-    var halfG = Math.max(w, h) * 0.55;
-    var maxDrift = Math.max(0, blobR - halfG);
-    var dist = Math.sqrt(rawDx*rawDx + rawDy*rawDy);
-    if (dist > maxDrift) { var sc = maxDrift/dist; rawDx*=sc; rawDy*=sc; }
-    return { w: w, h: h, cx: base.cx+rawDx, cy: base.cy+rawDy };
-  }
-
-  function animatedPeak(peak, t) {
-    return { x: peak.x, y: peak.y,
-      amp: peak.amp * (1 + 0.06 * Math.sin(t*0.35 + peak.x*9.1 + peak.y*6.3)),
-      sig: peak.sig };
-  }
-
-  function surfaceHeight(u, v, t) {
-      var h = 0;
-      
-      for (var ii = 0; ii < peaks.length; ii++) {
-          var p = animatedPeak(peaks[ii], t);
-          var dx = u - p.x;
-          var dy = v - p.y;
-          
-          h += p.amp * Math.exp(-(dx*dx + dy*dy) / (2 * p.sig * p.sig));
-      }
-  
-      // Faster edge fade (avoid heavy Math.pow when possible)
-      var du = Math.abs(u - 0.5);
-      var dv = Math.abs(v - 0.5);
-      var edgeFade = 1.0;
-      
-      if (du > 0.65 || dv > 0.65) {
-          var fadeX = du > 0.65 ? Math.exp(-Math.pow((du - 0.65) * 6, 2)) : 1;
-          var fadeY = dv > 0.65 ? Math.exp(-Math.pow((dv - 0.65) * 6, 2)) : 1;
-          edgeFade = fadeX * fadeY;
-      }
-  
-      return Math.min(h * edgeFade, 1);
-  }
-
-  function isoFromBase(base) {
-    var s = Math.min(base.w, base.h);
-    return { cx: base.cx, cy: base.cy+s*0.055, tileW: s*0.0206, tileH: s*0.0113, peakH: s*0.205 };
-  }
-
-  function isoProject(u, v, h, iso) {
-    var ix = (u-0.5)*GRID, iy = (v-0.5)*GRID;
-    return { x: iso.cx+(ix-iy)*iso.tileW, y: iso.cy+(ix+iy)*iso.tileH-h*iso.peakH };
-  }
-
-  function mix(a, b, t) { return Math.round(a+(b-a)*t); }
-
-  // "Moon haze" ramp — the palette read bottom-to-top as terrain height:
-  //   ink → slate → steel → haze → moon → moon glow
-  var RAMP = [
-    [35,  40,  54],   // #232836  ink
-    [58,  64,  78],   // #3A404E  slate
-    [116, 120, 131],  // #747883  steel
-    [161, 157, 152],  // #A19D98  haze
-    [226, 216, 199],  // #E2D8C7  moon
-    [238, 230, 214]   // moon glow (lifted peak highlight)
-  ];
-
-  function ramp(s) {
-    s = Math.max(0, Math.min(1, s)) * (RAMP.length - 1);
-    var i = Math.min(RAMP.length - 2, Math.floor(s)), f = s - i;
-    var a = RAMP[i], b = RAMP[i+1];
-    return [mix(a[0],b[0],f), mix(a[1],b[1],f), mix(a[2],b[2],f)];
-  }
-
-  function colorForHeight(h, sharp) {
-    var pp = Math.pow(Math.max(0,h), 0.74);
-    var fill = ramp(pp);
-    // wireframe edges sit one step brighter than the faces they outline
-    var edge = ramp(0.30 + pp * 0.70);
-    var fillA = sharp ? 0.82+h*0.16 : 0.72+h*0.18;
-    var strokeA = sharp ? 0.38+h*0.54 : 0.20+h*0.38;
-    if (sharp) {
-      fillA = Math.min(1, fillA+0.12);
-      strokeA = Math.min(1, strokeA+0.14);
+  function updateRipples(t) {
+    for (var i = ripples.length - 1; i >= 0; i--) {
+      var r = ripples[i], age = t - r.t0;
+      if (age > 4.6) { ripples.splice(i, 1); continue; }
+      r.rad = age * 0.30;
+      r.amp = 0.30 * Math.exp(-age * 0.85) / (1 + r.rad * 2.5);
+      r.inv = 1 / (2 * 0.05 * 0.05); r.k = 30;
     }
-    return {
-      fill: 'rgba('+fill[0]+','+fill[1]+','+fill[2]+','+fillA.toFixed(3)+')',
-      stroke: 'rgba('+edge[0]+','+edge[1]+','+edge[2]+','+strokeA.toFixed(3)+')'
-    };
   }
 
-  function traceBlob(target, cx, cy, rx, ry, morph, t) {
-    var steps = 112;
-    target.beginPath();
-    for (var ii = 0; ii <= steps; ii++) {
-      var a = (ii/steps)*Math.PI*2, d = 0;
-      for (var m = 0; m < morph.length; m++) {
-        d += morph[m].amp * Math.sin(morph[m].freq*a + t*morph[m].sp + morph[m].ph);
-      }
-      var x = cx+rx*(1+d)*Math.cos(a), y = cy+ry*(1+d)*Math.sin(a);
-      if (ii===0) target.moveTo(x,y); else target.lineTo(x,y);
+  /* ── evaluate the surface and project every row ── */
+  function computeRows(t, ampScale) {
+    var stride = N + 1, p, i, j, a, r;
+    for (p = 0; p < NP; p++) {
+      var q = peaks[p];
+      pkX[p] = q.x + q.ax * Math.sin(t * q.fx + q.ph);
+      pkZ[p] = q.z + q.az * Math.sin(t * q.fz + q.ph * 1.7);
+      pkA[p] = q.amp * (1 + 0.14 * Math.sin(t * q.fa + q.pa));
+      pkI[p] = 1 / (2 * q.sig * q.sig);
     }
-    target.closePath();
+    var sway = Math.sin(t * 0.13) * 7, swayY = Math.sin(t * 0.1 + 1) * 3;
+    var bumpInv = 1 / (2 * 0.085 * 0.085), nr = ripples.length;
+
+    for (j = 0; j < R; j++) {
+      var v = j / (R - 1), z = zFar + (zNear - zFar) * v, s = zNear / z;
+      var yb = yH + K * s, halfW = Wt * 0.5 * s;
+      var sx = (camX * 40 + sway) * s, sy = (camY * 14 + swayY) * s;
+      RB[j] = yb + sy; ROWS_S[j] = s;
+
+      var na = 0;
+      for (p = 0; p < NP; p++) {
+        var dz = v - pkZ[p], e = dz * dz * pkI[p];
+        if (e < 9) { actF[na] = pkA[p] * Math.exp(-e); actX[na] = pkX[p]; actI[na] = pkI[p]; na++; }
+      }
+      var dzb = v - bump.v, rowB = bump.amp * Math.exp(-dzb * dzb * bumpInv);
+      var base = j * stride, k = peakPx * s * ampScale;
+
+      for (i = 0; i <= N; i++) {
+        var u = U[i], h = 0;
+        for (a = 0; a < na; a++) { var dx = u - actX[a]; h += actF[a] * Math.exp(-dx * dx * actI[a]); }
+        /* low, slow swell keeps every line gently alive even where there is no peak */
+        h += 0.05 + 0.045 * (Math.sin(u * 6.1 + v * 2.3 - t * 0.42) * 0.55 +
+                             Math.sin(u * 10.7 - v * 3.9 + t * 0.31 + 1.7) * 0.30 +
+                             Math.sin(u * 3.2 + v * 7.4 + t * 0.23 + 0.6) * 0.25);
+        if (rowB > 0.002) { var dxb = u - bump.u; h += rowB * Math.exp(-dxb * dxb * bumpInv); }
+        for (r = 0; r < nr; r++) {
+          var rp = ripples[r], dxr = u - rp.u, dzr = (v - rp.v) * 0.8;
+          var xx = Math.sqrt(dxr * dxr + dzr * dzr) - rp.rad;
+          h += rp.amp * Math.exp(-xx * xx * rp.inv) * Math.cos(xx * rp.k);
+        }
+        h *= ENV[i];
+        h = h < 0 ? h * 0.6 : 1 - Math.exp(-1.25 * h);          // soft ceiling, rounded crests
+        PX[base + i] = cx + (u - 0.5) * 2 * halfW + sx;
+        PY[base + i] = yb + sy - h * k;
+      }
+    }
   }
 
-  // ── Terrain rendering ────────────────────────────────────────────────────
+  /* ── ridgelines: erase what a nearer ridge hides, veil it, draw its line ── */
+  var STOPS = [[102, 118, 156], [58, 64, 78], [140, 124, 104], [58, 64, 78], [102, 118, 156]];
+  var TAPER = 0.2, GS = 12;
 
-  function drawTerrainCell(cell, t, iso, sharp) {
-    var h00=surfaceHeight(cell.u0,cell.v0,t), h10=surfaceHeight(cell.u1,cell.v0,t);
-    var h01=surfaceHeight(cell.u0,cell.v1,t), h11=surfaceHeight(cell.u1,cell.v1,t);
-    var hi=Math.max(h00,h10,h01,h11);
-    var col=colorForHeight(hi,sharp);
-    var pts=[isoProject(cell.u0,cell.v0,h00,iso),isoProject(cell.u1,cell.v0,h10,iso),
-             isoProject(cell.u1,cell.v1,h11,iso),isoProject(cell.u0,cell.v1,h01,iso)];
-    terrainCtx.beginPath();
-    terrainCtx.moveTo(pts[0].x,pts[0].y); terrainCtx.lineTo(pts[1].x,pts[1].y);
-    terrainCtx.lineTo(pts[2].x,pts[2].y); terrainCtx.lineTo(pts[3].x,pts[3].y);
-    terrainCtx.closePath();
-    terrainCtx.fillStyle=col.fill; terrainCtx.strokeStyle=col.stroke;
-    terrainCtx.lineWidth=sharp?0.82:0.48; terrainCtx.fill(); terrainCtx.stroke();
+  /* flowing colour at screen-x (period = Wt*1.5), sampled into a per-row gradient whose
+     alpha tapers to 0 at both ends, so the far ridgelines dissolve instead of ending in a vertical cut */
+  function rowGradient(xa, xb, x0, period) {
+    var g = ctx.createLinearGradient(xa, 0, xb, 0);
+    for (var k = 0; k <= GS; k++) {
+      var f = k / GS, x = xa + (xb - xa) * f;
+      var ph = (((x - x0) / period) % 1 + 1) % 1 * 4, ii = Math.floor(ph), ff = ph - ii;
+      var c0 = STOPS[ii], c1 = STOPS[ii + 1];
+      var e = sstep(0, TAPER, f) * sstep(0, TAPER, 1 - f);
+      g.addColorStop(f, 'rgba(' + Math.round(c0[0] + (c1[0] - c0[0]) * ff) + ',' + Math.round(c0[1] + (c1[1] - c0[1]) * ff) + ',' +
+        Math.round(c0[2] + (c1[2] - c0[2]) * ff) + ',' + e.toFixed(3) + ')');
+    }
+    return g;
   }
 
-  function applyTerrainFade(base, t) {
-    var brx=base.w*0.50, bry=base.h*0.46;
-    fadeCtx.clearRect(0,0,W,H);
-    fadeCtx.save();
-    traceBlob(fadeCtx,base.cx,base.cy,brx,bry,blobMorph,t);
-    fadeCtx.clip();
-    // Outer radius pushed to 1.18 (was 1.02) so fade finishes outside blob edge.
-    // Inner solid zone extended to 0.70 (was 0.58) — more opaque terrain before fade.
-    var grad=fadeCtx.createRadialGradient(base.cx,base.cy,Math.min(brx,bry)*0.18,base.cx,base.cy,Math.max(brx,bry)*1.18);
-    grad.addColorStop(0,    'rgba(255,255,255,1)');
-    grad.addColorStop(0.70, 'rgba(255,255,255,0.98)');
-    grad.addColorStop(0.88, 'rgba(255,255,255,0.72)');
-    grad.addColorStop(1,    'rgba(255,255,255,0)');
-    fadeCtx.fillStyle=grad;
-    fadeCtx.fillRect(base.cx-brx*1.3,base.cy-bry*1.4,brx*2.6,bry*2.8);
-    fadeCtx.restore();
-    terrainCtx.save();
-    terrainCtx.globalCompositeOperation='destination-in';
-    terrainCtx.drawImage(fadeCanvas,0,0,W,H);
-    terrainCtx.restore();
-  }
+  function drawRows(t, el) {
+    var stride = N + 1, j, i;
+    var period = Wt * 1.5, x0 = cx - Wt * 0.5 - ((t * 16) % period);
+    ctx.lineJoin = 'round'; ctx.lineCap = 'round';
 
-  function renderTerrain(t, iso, base) {
-    terrainCtx.clearRect(0,0,W,H);
-    terrainCtx.save();
-    for (var ii=0; ii<cells.length; ii++) drawTerrainCell(cells[ii],t,iso,true);
-    terrainCtx.restore();
-    applyTerrainFade(base,t);
-  }
+    for (j = 0; j < R; j++) {
+      var v = j / (R - 1), s = ROWS_S[j];
+      var vis = clamp((el - 0.12 - v * 0.7) / 0.9, 0, 1);
+      if (vis <= 0.003) continue;
+      vis = easeOut(vis);
+      var ra = (0.17 + 0.76 * Math.pow(v, 0.85)) * vis;
+      var base = j * stride, floor = RB[j] + 1.5;
 
-  // ── Liquid glass — reference-quality look ────────────────────────────────
-  //
-  // The key insight from the reference SVG filter:
-  //   1. A displacement map creates strong refraction at edges
-  //   2. The interior is relatively clear
-  //   3. A rim "caustic" ring glows with chromatic character
-  //
-  // In Canvas 2D we approximate displacement by drawing the terrain
-  // multiple times at tiny offsets near the blob edge, creating the
-  // same "bent light" effect without SVG filter access.
-
-  function drawLiquidGlass(glass, t) {
-    var rx = glass.w * 0.50;
-    var ry = glass.h * 0.50;
-    var cx = glass.cx, cy = glass.cy;
-
-    // ── 1. EDGE REFRACTION RING ──────────────────────────────────────────
-    // Approximate the feDisplacementMap edge effect:
-    // Draw terrain shifted outward in many radial directions at the rim,
-    // each at low alpha. This creates a halo of "refracted" terrain pixels
-    // exactly at the glass boundary — the same visual as a displacement map.
-    var refractOffsets = 12;
-    var edgeShift = rx * 0.055;  // how far light bends at the rim
-    for (var ii = 0; ii < refractOffsets; ii++) {
-      var angle = (ii / refractOffsets) * Math.PI * 2;
-      var ox = Math.cos(angle) * edgeShift;
-      var oy = Math.sin(angle) * edgeShift;
-      ctx.save();
-      // Clip to just the edge ring (outer blob minus inner 85%)
-      traceBlob(ctx, cx, cy, rx, ry, glassMorph, t);
-      ctx.clip();
-      // Exclude the inner area by inverse-clip trick:
-      // fill outer rect then subtract inner blob
       ctx.beginPath();
-      ctx.rect(-10, -10, W+20, H+20);
-      traceBlob(ctx, cx, cy, rx*0.78, ry*0.78, glassMorph, t);
-      ctx.clip('evenodd');
-      ctx.filter = 'blur(1.5px)';
-      ctx.globalAlpha = 0.045;
-      ctx.drawImage(terrainCanvas, ox, oy, W, H);
-      ctx.restore();
+      ctx.moveTo(PX[base], PY[base]);
+      for (i = 1; i <= N; i++) ctx.lineTo(PX[base + i], PY[base + i]);
+      ctx.lineTo(PX[base + N], floor); ctx.lineTo(PX[base], floor); ctx.closePath();
+      ctx.globalCompositeOperation = 'destination-out'; ctx.globalAlpha = 1; ctx.fill();
+      ctx.globalCompositeOperation = 'source-over';
+      /* veil fades toward the row's baseline, so no hard-edged pale band remains under a ridge */
+      var vg = ctx.createLinearGradient(0, floor - peakPx * s * 1.08 - 4, 0, floor);
+      vg.addColorStop(0, 'rgba(' + PEARL + ',1)'); vg.addColorStop(0.62, 'rgba(' + PEARL + ',0.72)'); vg.addColorStop(1, 'rgba(' + PEARL + ',0.08)');
+      ctx.globalAlpha = ra * 0.6; ctx.fillStyle = vg; ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(PX[base], PY[base]);
+      for (i = 1; i <= N; i++) ctx.lineTo(PX[base + i], PY[base + i]);
+      ctx.globalAlpha = ra; ctx.lineWidth = 0.7 + 0.9 * s;
+      ctx.strokeStyle = rowGradient(PX[base], PX[base + N], x0, period); ctx.stroke();
     }
+    ctx.globalAlpha = 1;
+  }
 
-    // ── 2. FROSTED INTERIOR ───────────────────────────────────────────────
-    // Soft blurred terrain inside the glass, slightly zoomed (lens effect)
+  /* dissolve the terrain's outer edge so it floats in the haze (radius grows on entrance) */
+  function applyMask(el) {
+    var rv = 0.22 + 0.78 * easeOut(el / 2.4);
+    var rx = Wt * 0.56 * rv, ry = Math.min(H * 0.5, spanY * 1.2) * rv;
     ctx.save();
-    traceBlob(ctx, cx, cy, rx*0.82, ry*0.82, glassMorph, t);
-    ctx.clip();
-    ctx.filter = 'blur(4px)';
-    ctx.globalAlpha = 0.32;
-    ctx.translate(cx, cy); ctx.scale(1.04, 1.04); ctx.translate(-cx, -cy);
-    ctx.drawImage(terrainCanvas, 0, 0, W, H);
+    ctx.globalCompositeOperation = 'destination-in';
+    ctx.translate(cx, cy + spanY * 0.02);
+    ctx.scale(1, ry / rx);
+    var g = ctx.createRadialGradient(0, 0, rx * 0.30, 0, 0, rx);
+    g.addColorStop(0, 'rgba(0,0,0,1)'); g.addColorStop(0.5, 'rgba(0,0,0,0.78)');
+    g.addColorStop(0.8, 'rgba(0,0,0,0.22)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g; ctx.fillRect(-6000, -6000, 12000, 12000);
     ctx.restore();
 
-    // ── 3. SHARP MAGNIFIED TERRAIN (main view through glass) ─────────────
-    ctx.save();
-    traceBlob(ctx, cx, cy, rx*0.84, ry*0.84, glassMorph, t);
-    ctx.clip();
-    ctx.filter = 'none';
-    ctx.globalAlpha = 1.0;
-    ctx.translate(cx, cy); ctx.scale(1.055, 1.055); ctx.translate(-cx, -cy);
-    ctx.drawImage(terrainCanvas, 0, 0, W, H);
-    ctx.restore();
-
-    // ── 4. INNER EDGE DARKENING (glass thickness illusion) ───────────────
-    ctx.save();
-    traceBlob(ctx, cx, cy, rx, ry, glassMorph, t);
-    ctx.clip();
-    var darkRing = ctx.createRadialGradient(cx, cy, rx*0.72, cx, cy, rx*1.05);
-    darkRing.addColorStop(0, 'rgba(18,22,34,0)');
-    darkRing.addColorStop(0.55, 'rgba(18,22,34,0)');
-    darkRing.addColorStop(0.78, 'rgba(18,22,34,0.24)');
-    darkRing.addColorStop(1, 'rgba(18,22,34,0.55)');
-    ctx.fillStyle = darkRing;
-    ctx.fillRect(cx-rx*1.1, cy-ry*1.1, rx*2.2, ry*2.2);
-    ctx.restore();
-
-    // ── 5. GLASS BODY TINT (warm amber, like thick glass) ────────────────
-    ctx.save();
-    traceBlob(ctx, cx, cy, rx, ry, glassMorph, t);
-    ctx.clip();
-    var tint = ctx.createRadialGradient(cx-rx*0.2, cy-ry*0.25, 0, cx+rx*0.1, cy+ry*0.1, rx*1.1);
-    tint.addColorStop(0,    'rgba(246,241,231,0.08)');
-    tint.addColorStop(0.5,  'rgba(226,216,199,0.06)');
-    tint.addColorStop(0.82, 'rgba(116,120,131,0.10)');
-    tint.addColorStop(1,    'rgba(35,40,54,0.18)');
-    ctx.fillStyle = tint;
-    ctx.fillRect(cx-rx*1.1, cy-ry*1.1, rx*2.2, ry*2.2);
-    ctx.restore();
-
-    // ── 6. OUTER RIM — bright caustic ring (the key glass-like detail) ───
-    // Multi-layer strokes to simulate the refracted light ring at the edge.
-    // The reference glass gets this from its displacement map caustics.
-
-    // Outermost glow halo
-    ctx.save();
-    traceBlob(ctx, cx, cy, rx*1.015, ry*1.015, glassMorph, t);
-    ctx.strokeStyle = 'rgba(246,241,231,0.14)';
-    ctx.lineWidth = 6;
-    ctx.stroke();
-    ctx.restore();
-
-    // Primary bright rim
-    ctx.save();
-    traceBlob(ctx, cx, cy, rx, ry, glassMorph, t);
-    ctx.strokeStyle = 'rgba(246,241,231,0.62)';
-    ctx.lineWidth = 1.6;
-    ctx.stroke();
-    ctx.restore();
-
-    // Inner darker rim (glass edge shadow)
-    ctx.save();
-    traceBlob(ctx, cx, cy, rx*0.964, ry*0.964, glassMorph, t);
-    ctx.strokeStyle = 'rgba(161,157,152,0.30)';
-    ctx.lineWidth = 1.8;
-    ctx.stroke();
-    ctx.restore();
-
-    // Second inner bright ring (double refraction)
-    ctx.save();
-    traceBlob(ctx, cx, cy, rx*0.932, ry*0.932, glassMorph, t);
-    ctx.strokeStyle = 'rgba(246,241,231,0.12)';
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
-    ctx.restore();
-
-    // ── 7. SPECULAR HIGHLIGHT — top-left (key light) ─────────────────────
-    ctx.save();
-    traceBlob(ctx, cx, cy, rx, ry, glassMorph, t);
-    ctx.clip();
-    var spec = ctx.createRadialGradient(
-      cx-rx*0.38, cy-ry*0.42, 0,
-      cx-rx*0.14, cy-ry*0.18, rx*0.50
-    );
-    spec.addColorStop(0,   'rgba(250,248,242,0.42)');
-    spec.addColorStop(0.4, 'rgba(246,241,231,0.14)');
-    spec.addColorStop(0.8, 'rgba(246,241,231,0.04)');
-    spec.addColorStop(1,   'rgba(246,241,231,0)');
-    ctx.fillStyle = spec;
-    ctx.fillRect(cx-rx, cy-ry, rx*2, ry*2);
-    ctx.restore();
-
-    // ── 8. BOTTOM-RIGHT SHADOW (glass depth) ─────────────────────────────
-    ctx.save();
-    traceBlob(ctx, cx, cy, rx, ry, glassMorph, t);
-    ctx.clip();
-    var shad = ctx.createRadialGradient(cx+rx*0.44, cy+ry*0.50, 0, cx+rx*0.44, cy+ry*0.50, rx*0.95);
-    shad.addColorStop(0,   'rgba(18,22,34,0.22)');
-    shad.addColorStop(0.6, 'rgba(18,22,34,0.07)');
-    shad.addColorStop(1,   'rgba(18,22,34,0)');
-    ctx.fillStyle = shad;
-    ctx.fillRect(cx-rx, cy-ry, rx*2, ry*2);
+    /* nearest rows dissolve downward: no flat bottom edge */
+    var yNear = cy + spanY * 0.58, y1 = yNear - spanY * 0.46, y2 = yNear + 4;
+    var lg = ctx.createLinearGradient(0, y1, 0, y2);
+    lg.addColorStop(0, 'rgba(0,0,0,1)'); lg.addColorStop(0.4, 'rgba(0,0,0,0.72)');
+    lg.addColorStop(0.75, 'rgba(0,0,0,0.22)'); lg.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.save(); ctx.globalCompositeOperation = 'destination-in';
+    ctx.fillStyle = lg; ctx.fillRect(0, 0, W, H);
     ctx.restore();
   }
 
-  // ── Main draw loop ───────────────────────────────────────────────────────
+  /* soft moon-glow behind everything (destination-over keeps lines on top).
+     The radius always fits inside the canvas, so the gradient reaches 0 before any edge. */
+  function drawHalo(t, el) {
+    var ha = easeOut(el / 1.8);
+    var gx = cx + W * 0.04, gy = cy - H * 0.06;
+    var fit = Math.min(gx, W - gx, gy, H - gy);
+    var rg = fit * 0.97 * (1 + 0.025 * Math.sin(t * 0.4));
+    ctx.save();
+    ctx.globalCompositeOperation = 'destination-over';
+    var g = ctx.createRadialGradient(gx, gy, 0, gx, gy, rg);
+    var st = [[0, 0.92, PEARL], [0.22, 0.62, PEARL], [0.45, 0.34, CHAMP], [0.68, 0.14, CHAMP], [0.86, 0.045, DUSK], [1, 0, DUSK]];
+    for (var i = 0; i < st.length; i++) g.addColorStop(st[i][0], 'rgba(' + st[i][2] + ',' + (st[i][1] * ha).toFixed(3) + ')');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    ctx.restore();
+  }
 
-  function drawFrame(ts) {
+  /* ── liquid-glass lens ── */
+  var MORPH = [[0.045, 2, 0.19, 0.0], [0.025, 3, 0.13, 1.7], [0.012, 5, 0.09, 3.1]];
+
+  function lensPath(c, x, y, rx, ry, k, t, stretch, ang) {
+    var ca = Math.cos(ang), sa = Math.sin(ang), sp = 1 + stretch, sq = 1 / Math.sqrt(sp);
+    c.beginPath();
+    for (var i = 0; i <= 96; i++) {
+      var a = i / 96 * TAU, d = 0;
+      for (var m = 0; m < 3; m++) d += MORPH[m][0] * Math.sin(MORPH[m][1] * a + t * MORPH[m][2] * 3 + MORPH[m][3]);
+      var lx = rx * k * (1 + d) * Math.cos(a), ly = ry * k * (1 + d) * Math.sin(a);
+      var ux = (lx * ca + ly * sa) * sp, uy = (-lx * sa + ly * ca) * sq;
+      var px = x + ux * ca - uy * sa, py = y + ux * sa + uy * ca;
+      if (i) c.lineTo(px, py); else c.moveTo(px, py);
+    }
+    c.closePath();
+  }
+
+  function updateLens(dt, t, el) {
+    var restX = W * 0.56, restY = H * 0.46;
+    var idleX = restX + W * 0.15 * Math.sin(t * 0.23 + 1.2) + W * 0.05 * Math.sin(t * 0.61);
+    var idleY = restY + H * 0.10 * Math.sin(t * 0.31) + H * 0.035 * Math.sin(t * 0.77 + 2);
+    var want = (ptr.seen && (ptr.touch || performance.now() - ptr.last < 3200)) ? 1 : 0;
+    follow += (want - follow) * (1 - Math.exp(-dt * 2.2));
+    var tx = idleX, ty = idleY;
+    if (ptr.seen) {
+      var ox = Math.max(0, -ptr.x, ptr.x - W), oy = Math.max(0, -ptr.y, ptr.y - H);
+      var kk = 0.95 - 0.58 * sstep(0, 260, Math.sqrt(ox * ox + oy * oy));   // gentler pull when the cursor is over the text
+      var px = restX + (ptr.x - restX) * kk, py = restY + (ptr.y - restY) * kk;
+      tx = idleX + (px - idleX) * follow; ty = idleY + (py - idleY) * follow;
+    }
+    tx = clamp(tx, W * 0.16, W * 0.88); ty = clamp(ty, H * 0.18, H * 0.82);
+    if (!lens.init) { lens.x = tx; lens.y = ty; lens.init = true; }
+
+    var steps = Math.max(1, Math.ceil(dt / 0.008)), h = dt / steps;     // sub-stepped spring: stable at any frame rate
+    for (var s = 0; s < steps; s++) {
+      lens.vx += ((tx - lens.x) * 70 - lens.vx * 12.5) * h;
+      lens.vy += ((ty - lens.y) * 70 - lens.vy * 12.5) * h;
+      lens.x += lens.vx * h; lens.y += lens.vy * h;
+      lens.pv += (-lens.pulse * 130 - lens.pv * 9) * h;
+      lens.pulse += lens.pv * h;
+    }
+    var sp = Math.sqrt(lens.vx * lens.vx + lens.vy * lens.vy);
+    if (sp > 25) {
+      var want2 = Math.atan2(lens.vy, lens.vx), d = want2 - lens.ang;
+      d = Math.atan2(Math.sin(d), Math.cos(d));
+      lens.ang += d * (1 - Math.exp(-dt * 9));
+    }
+
+    var tcx = ptr.seen ? clamp((ptr.x - cx) / (W * 0.6), -1, 1) : 0;
+    var tcy = ptr.seen ? clamp((ptr.y - cy) / (H * 0.6), -1, 1) : 0;
+    camX += (tcx * follow - camX) * (1 - Math.exp(-dt * 2.4));
+    camY += (tcy * follow - camY) * (1 - Math.exp(-dt * 2.4));
+
+    var bt = toTerrain(lens.x, lens.y + ry0() * 0.55), bk = 1 - Math.exp(-dt * 6);
+    bump.u += (bt.u - bump.u) * bk; bump.v += (bt.v - bump.v) * bk;
+    bump.amp += ((0.18 + 0.34 * follow) * easeOut(el / 2) - bump.amp) * (1 - Math.exp(-dt * 3));
+  }
+  function lensR() { return clamp(Math.min(W, H) * 0.15, 64, 104); }
+  function ry0() { return lensR() * 0.97; }
+
+  function lensGeom(el) {
+    var sc = easeOutBack((el - 0.95) / 0.95) * (1 + lens.pulse * 0.10);
+    var sp = Math.sqrt(lens.vx * lens.vx + lens.vy * lens.vy);
+    return { x: lens.x, y: lens.y, rx: lensR() * 1.08, ry: ry0(), sc: Math.max(0, sc),
+             str: clamp(sp * 0.00055, 0, 0.26), ang: lens.ang };
+  }
+
+  /* before the halo: cast a shadow, then knock the lines out from under the glass */
+  function lensKnock(t, L) {
+    if (L.sc < 0.01) return;
+    ctx.save();
+    ctx.translate(L.x + L.rx * 0.10 * L.sc, L.y + L.ry * 0.92 * L.sc);
+    ctx.scale(1, 0.30);
+    var sg = ctx.createRadialGradient(0, 0, 0, 0, 0, L.rx * 1.05 * L.sc);
+    sg.addColorStop(0, 'rgba(' + INK + ',0.26)'); sg.addColorStop(1, 'rgba(' + INK + ',0)');
+    ctx.fillStyle = sg; ctx.fillRect(-L.rx * 1.3 * L.sc, -L.rx * 1.3 * L.sc, L.rx * 2.6 * L.sc, L.rx * 2.6 * L.sc);
+    ctx.restore();
+    ctx.save();
+    ctx.globalCompositeOperation = 'destination-out'; ctx.globalAlpha = 0.97;
+    lensPath(ctx, L.x, L.y, L.rx * L.sc, L.ry * L.sc, 1, t, L.str, L.ang); ctx.fill();
+    ctx.restore();
+  }
+
+  /* the magnified wireframe seen through the glass */
+  function drawMesh(L, M) {
+    var stride = N + 1, j, i;
+    var vx = L.rx * L.sc * 1.2 / M, vy = L.ry * L.sc * 1.2 / M;
+    var jA = R, jB = -1;
+    for (j = 0; j < R; j++) {
+      if (RB[j] >= L.y - vy && RB[j] - peakPx * ROWS_S[j] <= L.y + vy) { if (j < jA) jA = j; if (j > jB) jB = j; }
+    }
+    if (jB < jA) return;
+    var mid = (jA + jB) >> 1, mb = mid * stride, i0 = 0, i1 = N;
+    for (i = 0; i <= N; i++) { if (PX[mb + i] >= L.x - vx - 30) { i0 = Math.max(0, i - 1); break; } }
+    for (i = N; i >= 0; i--) { if (PX[mb + i] <= L.x + vx + 30) { i1 = Math.min(N, i + 1); break; } }
+
+    ctx.lineJoin = 'round';
+    for (j = jA; j <= jB; j++) {                                   // rows
+      var b = j * stride, v = j / (R - 1);
+      ctx.beginPath(); ctx.moveTo(PX[b + i0], PY[b + i0]);
+      for (i = i0 + 1; i <= i1; i++) ctx.lineTo(PX[b + i], PY[b + i]);
+      ctx.strokeStyle = 'rgba(' + SLATE + ',' + (0.30 + 0.45 * v).toFixed(3) + ')';
+      ctx.lineWidth = 0.75; ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(' + SLATE + ',0.26)'; ctx.lineWidth = 0.6;
+    for (i = i0; i <= i1; i += 3) {                                // columns
+      ctx.beginPath(); ctx.moveTo(PX[jA * stride + i], PY[jA * stride + i]);
+      for (j = jA + 1; j <= jB; j++) ctx.lineTo(PX[j * stride + i], PY[j * stride + i]);
+      ctx.stroke();
+    }
+  }
+
+  /* after the halo: the glass itself */
+  function lensBody(t, L) {
+    if (L.sc < 0.01) return;
+    var x = L.x, y = L.y, rx = L.rx * L.sc, ry = L.ry * L.sc, c = ctx;
+
+    c.save();                                                      // body tint
+    lensPath(c, x, y, rx, ry, 1, t, L.str, L.ang);
+    var bg = c.createRadialGradient(x - rx * 0.35, y - ry * 0.42, 0, x, y, rx * 1.1);
+    bg.addColorStop(0, 'rgba(' + PEARL + ',0.62)'); bg.addColorStop(0.55, 'rgba(' + PEARL + ',0.16)');
+    bg.addColorStop(1, 'rgba(' + DUSK + ',0.26)');
+    c.fillStyle = bg; c.fill();
+    c.restore();
+
+    c.save();                                                      // magnified mesh, clipped to the glass
+    lensPath(c, x, y, rx, ry, 0.985, t, L.str, L.ang); c.clip();
+    var M = 1.55;
+    c.translate(x, y); c.scale(M, M); c.translate(-x, -y);
+    drawMesh(L, M);
+    c.restore();
+
+    c.save();                                                      // thickness: soft frost at the edge
+    lensPath(c, x, y, rx, ry, 0.99, t, L.str, L.ang); c.clip();
+    var fg = c.createRadialGradient(x, y, rx * 0.5, x, y, rx * 1.02);
+    fg.addColorStop(0, 'rgba(' + PEARL + ',0)'); fg.addColorStop(0.75, 'rgba(' + PEARL + ',0.14)');
+    fg.addColorStop(1, 'rgba(' + DUSK + ',0.32)');
+    c.fillStyle = fg; c.fillRect(x - rx * 1.2, y - ry * 1.2, rx * 2.4, ry * 2.4);
+    c.restore();
+
+    var lightA = -2.3 + clamp(lens.vx * 0.0007, -0.5, 0.5);
+    c.save();                                                      // rim: halo, dispersion, conic light
+    lensPath(c, x, y, rx, ry, 1.014, t, L.str, L.ang);
+    c.strokeStyle = 'rgba(' + PEARL + ',0.30)'; c.lineWidth = 7; c.stroke();
+    c.restore();
+    [[-0.9, 'rgba(' + DUSK + ',0.34)'], [0.9, 'rgba(' + BLUSH + ',0.40)']].forEach(function (d) {
+      c.save(); c.translate(d[0], d[0] * 0.6);
+      lensPath(c, x, y, rx, ry, 1, t, L.str, L.ang);
+      c.strokeStyle = d[1]; c.lineWidth = 1.3; c.stroke(); c.restore();
+    });
+    c.save();
+    lensPath(c, x, y, rx, ry, 1, t, L.str, L.ang);
+    if (c.createConicGradient) {
+      var cg = c.createConicGradient(lightA - 0.5, x, y);
+      cg.addColorStop(0.00, 'rgba(255,255,255,0.10)'); cg.addColorStop(0.07, 'rgba(255,255,255,0.98)');
+      cg.addColorStop(0.16, 'rgba(255,255,255,0.12)'); cg.addColorStop(0.45, 'rgba(' + DUSK + ',0.30)');
+      cg.addColorStop(0.58, 'rgba(' + CHAMP + ',0.85)'); cg.addColorStop(0.68, 'rgba(255,255,255,0.10)');
+      cg.addColorStop(1.00, 'rgba(255,255,255,0.10)');
+      c.strokeStyle = cg;
+    } else { c.strokeStyle = 'rgba(' + PEARL + ',0.8)'; }
+    c.lineWidth = 2.1; c.stroke();
+    c.restore();
+
+    c.save();                                                      // inner rim + specular
+    lensPath(c, x, y, rx, ry, 0.95, t, L.str, L.ang);
+    c.strokeStyle = 'rgba(' + INK + ',0.09)'; c.lineWidth = 1; c.stroke();
+    lensPath(c, x, y, rx, ry, 1, t, L.str, L.ang); c.clip();
+    c.translate(x - rx * 0.40, y - ry * 0.44); c.rotate(-0.6); c.scale(1, 0.55);
+    var sg = c.createRadialGradient(0, 0, 0, 0, 0, rx * 0.48);
+    sg.addColorStop(0, 'rgba(255,255,255,0.72)'); sg.addColorStop(1, 'rgba(255,255,255,0)');
+    c.fillStyle = sg; c.fillRect(-rx, -rx, rx * 2, rx * 2);
+    c.restore();
+  }
+
+  /* ── one frame ── */
+  function draw(dt, el) {
+    ctx.clearRect(0, 0, W, H);
+    if (el < 0) return;
+    updateLens(dt, simT, el);
+    updateRipples(simT);
+    var L = lensGeom(el);
+    computeRows(simT, easeOut((el - 0.1) / 2.4) * (1 + 0.03 * Math.sin(simT * 0.5)));
+    drawRows(simT, el);
+    applyMask(el);
+    lensKnock(simT, L);
+    drawHalo(simT, el);
+    lensBody(simT, L);
+  }
+
+  function frame(ts) {
     if (!document.body.contains(canvas)) { cleanup(); return; }
-    if (!start) start = ts;
-    var t = (ts - start) / 1000;
-
-    if (!paused) {
-      var base = baseGeometry();
-      var glass = glassGeometry(t, base);
-      var iso = isoFromBase(base);
-      var brx = base.w*0.50, bry = base.h*0.46;
-      var grx = glass.w*0.50, gry = glass.h*0.50;
-
-      renderTerrain(t, iso, base);
-      ctx.clearRect(0, 0, W, H);
-
-      // Ambient warm glow
-      ctx.save();
-      var amb = ctx.createRadialGradient(base.cx, base.cy-bry*0.12, 0, base.cx, base.cy, Math.max(brx,bry)*1.32);
-      amb.addColorStop(0,    'rgba(246,241,231,0.55)');
-      amb.addColorStop(0.45, 'rgba(161,157,152,0.26)');
-      amb.addColorStop(0.78, 'rgba(116,120,131,0.14)');
-      amb.addColorStop(1,    'rgba(116,120,131,0)');
-      ctx.fillStyle = amb;
-      ctx.fillRect(base.cx-brx*1.45, base.cy-bry*1.55, brx*2.9, bry*3.1);
-      ctx.restore();
-
-      // Soft color bloom behind blob
-      ctx.save();
-      ctx.filter = 'blur(32px)';
-      ctx.globalAlpha = 0.22;
-      traceBlob(ctx, base.cx, base.cy, brx, bry, blobMorph, t);
-      ctx.fillStyle = 'rgba(58,64,78,0.65)';
-      ctx.fill();
-      ctx.restore();
-
-      // Main blob body — soft-edge compositing via offscreen canvas.
-      // Drawing blurred terrain into blobSoftCanvas THEN masking with a
-      // radial gradient means the edge feathers in alpha-space, not at a
-      // hard clip boundary. The clip system never touches the blur output.
-      blobSoftCtx.clearRect(0, 0, W, H);
-      // Step 1: draw terrain oversized (1.15×) so blur has room to decay
-      // before hitting the mask — no hard-edge stencil involved.
-      blobSoftCtx.save();
-      blobSoftCtx.filter = 'blur(18px)';
-      blobSoftCtx.globalAlpha = 0.96;
-      blobSoftCtx.drawImage(terrainCanvas, 0, 0, W, H);
-      blobSoftCtx.restore();
-      // Step 2: punch the blob silhouette via destination-in + soft radial mask.
-      // The gradient fades from fully opaque centre to transparent at the true
-      // blob radius — so the blur decays naturally into nothing at the edge
-      // with zero visible hard boundary.
-      blobSoftCtx.save();
-      blobSoftCtx.globalCompositeOperation = 'destination-in';
-      var softMask = blobSoftCtx.createRadialGradient(
-        base.cx, base.cy, brx * 0.30,
-        base.cx, base.cy, brx * 1.08
-      );
-      softMask.addColorStop(0,    'rgba(0,0,0,1)');
-      softMask.addColorStop(0.68, 'rgba(0,0,0,1)');
-      softMask.addColorStop(0.88, 'rgba(0,0,0,0.55)');
-      softMask.addColorStop(1,    'rgba(0,0,0,0)');
-      blobSoftCtx.fillStyle = softMask;
-      blobSoftCtx.fillRect(0, 0, W, H);
-      blobSoftCtx.restore();
-      // Step 3: composite the soft blob onto the main canvas
-      ctx.save();
-      ctx.drawImage(blobSoftCanvas, 0, 0, W, H);
-      ctx.restore();
-
-      // Darken the area where glass sits (so glass pops over it)
-      ctx.save();
-      traceBlob(ctx, base.cx, base.cy, brx, bry, blobMorph, t);
-      ctx.clip();
-      traceBlob(ctx, glass.cx, glass.cy, grx, gry, glassMorph, t);
-      ctx.clip();
-      ctx.fillStyle = 'rgba(18,22,34,0.42)';
-      ctx.fillRect(0, 0, W, H);
-      ctx.restore();
-
-      // Sharp terrain visible through glass area
-      ctx.save();
-      traceBlob(ctx, base.cx, base.cy, brx, bry, blobMorph, t);
-      ctx.clip();
-      traceBlob(ctx, glass.cx, glass.cy, grx, gry, glassMorph, t);
-      ctx.clip();
-      ctx.filter = 'none';
-      ctx.globalAlpha = 1;
-      ctx.drawImage(terrainCanvas, 0, 0, W, H);
-      ctx.restore();
-
-      // Glass lens overlay
-      drawLiquidGlass(glass, t);
+    var raw = lastTs ? ts - lastTs : 16;
+    var dt = lastTs ? Math.min(0.033, raw / 1000) : 0.016;
+    lastTs = ts;
+    /* real frame interval (includes raster cost): step the quality down if this machine can't keep up */
+    if (!paused && started && !reduced && quality < 2 && raw < 120) {
+      ftSum += raw;
+      if (++ftN === 75) {
+        if (ftSum / ftN > 27) { quality++; layout(); }
+        ftSum = 0; ftN = 0;
+      }
     }
-
-    raf = requestAnimationFrame(drawFrame);
+    if (!paused) {
+      simT += dt;
+      if (!started && home && home.classList.contains('is-in')) { started = true; tStart = simT; }
+      draw(dt, started ? simT - tStart : -1);
+    }
+    raf = requestAnimationFrame(frame);
   }
 
-  function onResize() { clearTimeout(resizeTimer); resizeTimer = setTimeout(resize, 120); }
-  function onVisibility() { paused = document.hidden; if (!paused) start = 0; }
+  /* ── input ── */
+  function onMove(e) {
+    var r = canvas.getBoundingClientRect();
+    ptr.x = e.clientX - r.left; ptr.y = e.clientY - r.top;
+    ptr.seen = true; ptr.last = performance.now(); ptr.touch = e.pointerType === 'touch';
+  }
+  function onDown(e) {
+    if (e.button) return;
+    if (e.target && e.target.closest && e.target.closest('a,button,input,textarea,nav')) return;
+    onMove(e);
+    if (!started || reduced) return;
+    var tp = toTerrain(ptr.x, ptr.y);
+    ripples.push({ u: tp.u, v: tp.v, t0: simT, rad: 0, amp: 0.3, inv: 1 / (2 * 0.05 * 0.05), k: 30 });
+    if (ripples.length > 5) ripples.shift();
+    lens.pv += 6.5;                                      // a little squeeze-and-release on the glass
+  }
+  function onUp(e) { if (e.pointerType === 'touch') { ptr.touch = false; ptr.last = performance.now(); } }
+  function onLeave() { ptr.last = -1e9; ptr.touch = false; }
+  function onVis() { paused = document.hidden; lastTs = 0; }
+  function onResize() {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(function () { layout(); if (reduced) staticFrame(); }, 120);
+  }
+
+  function staticFrame() { for (var i = 0; i < 3; i++) draw(0.02, 30); }
 
   function cleanup() {
-    cancelAnimationFrame(raf);
-    clearTimeout(resizeTimer);
+    cancelAnimationFrame(raf); clearTimeout(resizeTimer);
     window.removeEventListener('resize', onResize);
-    document.removeEventListener('visibilitychange', onVisibility);
+    window.removeEventListener('pointermove', onMove);
+    window.removeEventListener('pointerdown', onDown);
+    window.removeEventListener('pointerup', onUp);
+    document.documentElement.removeEventListener('pointerleave', onLeave);
+    document.removeEventListener('visibilitychange', onVis);
     if (window.__vrHomeTerrainStop === cleanup) window.__vrHomeTerrainStop = null;
   }
 
   window.__vrHomeTerrainStop = cleanup;
   window.addEventListener('resize', onResize);
-  document.addEventListener('visibilitychange', onVisibility);
-  resize();
-  raf = requestAnimationFrame(drawFrame);
+  window.addEventListener('pointermove', onMove, { passive: true });
+  window.addEventListener('pointerdown', onDown, { passive: true });
+  window.addEventListener('pointerup', onUp, { passive: true });
+  document.documentElement.addEventListener('pointerleave', onLeave);
+  document.addEventListener('visibilitychange', onVis);
+
+  layout();
+  if (reduced) { started = true; tStart = -30; staticFrame(); }
+  else raf = requestAnimationFrame(frame);
+
+  /* test hook (no effect on the page): lets tooling read the current state */
+  window.__vrHeroDebug = function () { return { quality: quality, R: R, N: N, started: started, simT: simT, ripples: ripples.length }; };
 })();
