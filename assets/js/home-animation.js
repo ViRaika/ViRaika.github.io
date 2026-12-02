@@ -1,9 +1,9 @@
 /* ============================================================
-   home-animation.js — living moon-haze terrain
-   A drifting Gaussian-mixture surface (probability density) drawn as
-   perspective ridgelines, with a spring-driven liquid-glass lens that
-   magnifies the underlying mesh. Cursor raises a swell, clicks send a
-   ripple. Everything is vector / gradient — no blur filters.
+   home-animation.js — the photon moon
+   The moon is a probability density: every dot is one sampled photon, and a
+   Metropolis chain wanders through the same density, leaving a thin trail.
+   Outside the lens the moon is only a soft haze; the liquid-glass lens
+   resolves it. Every layer is drawn once — each frame is a clipped blit.
    ============================================================ */
 (function () {
   if (window.__vrHomeTerrainStop) window.__vrHomeTerrainStop();
@@ -32,220 +32,191 @@
   function easeOut(x) { x = clamp(x, 0, 1); return 1 - Math.pow(1 - x, 3); }
   function easeOutBack(x) { x = clamp(x, 0, 1); var c = 1.9; return 1 + (c + 1) * Math.pow(x - 1, 3) + c * Math.pow(x - 1, 2); }
   function seeded(seed) { var s = seed >>> 0; return function () { s ^= s << 13; s ^= s >> 17; s ^= s << 5; return (s >>> 0) / 4294967295; }; }
+  function gauss(r) { return Math.sqrt(-2 * Math.log(r() + 1e-9)) * Math.cos(TAU * r()); }
+  function mk(w, h) { var c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h)); return c; }
 
-  /* ── the terrain: a mixture of drifting Gaussians ── */
-  var rng = seeded(137), peaks = [];
-  [[0.50, 0.46, 1.00, 0.14], [0.28, 0.35, 0.62, 0.10], [0.70, 0.30, 0.48, 0.09], [0.65, 0.65, 0.55, 0.11],
-   [0.32, 0.68, 0.40, 0.08], [0.82, 0.52, 0.30, 0.07], [0.18, 0.55, 0.28, 0.07]].forEach(function (a) {
-    peaks.push({ x: a[0], z: a[1], amp: a[2], sig: a[3], main: 1 });
-  });
-  for (var pi = 0; pi < 10; pi++) {
-    peaks.push({ x: 0.08 + rng() * 0.84, z: 0.08 + rng() * 0.84, amp: 0.10 + rng() * 0.16, sig: 0.04 + rng() * 0.05, main: 0 });
+  /* ── the moon's shading on the unit disc: 0 = lit, 1 = shadow, -1 = outside ── */
+  var mrng = seeded(2027), craters = [];
+  var maria = [[-0.30, -0.10, 0.30, 0.50], [0.20, -0.32, 0.20, 0.42], [0.32, 0.22, 0.28, 0.46],
+               [-0.10, 0.42, 0.18, 0.34], [-0.48, 0.30, 0.12, 0.26], [0.06, 0.02, 0.16, 0.28]];
+  for (var ci = 0; ci < 48; ci++) {
+    var cr = 0.016 + 0.075 * Math.pow(mrng(), 2.3), ca = mrng() * TAU, cd = Math.sqrt(mrng()) * 0.9;
+    craters.push({ x: Math.cos(ca) * cd, y: Math.sin(ca) * cd, r: cr, k: 0.3 + 0.35 * mrng() });
   }
-  peaks.forEach(function (p) {
-    var k = p.main ? 0.55 : 1;
-    p.ph = rng() * TAU; p.pa = rng() * TAU;
-    p.fx = 0.07 + rng() * 0.09; p.fz = 0.06 + rng() * 0.08; p.fa = 0.22 + rng() * 0.3;
-    p.ax = (0.035 + rng() * 0.05) * k; p.az = (0.03 + rng() * 0.045) * k;
-  });
-  var NP = peaks.length;
-  var pkX = new Float32Array(NP), pkZ = new Float32Array(NP), pkA = new Float32Array(NP), pkI = new Float32Array(NP);
+  var LXv = -0.52, LYv = -0.47, LZv = 0.71;                       // light from the upper left
 
-  /* ── geometry (set in layout()) ── */
-  var zNear = 1, zFar = 3.4, sFar = zNear / zFar;
-  var cx, cy, Wt, spanY, yH, K, peakPx, R, N;
-  var U, ENV, PX, PY, RB, ROWS_S;           // sample tables + projected points
-  var actF = new Float32Array(NP), actX = new Float32Array(NP), actI = new Float32Array(NP);
-  var LEVELS = [{ rows: 58, samples: 124, dpr: 2 }, { rows: 46, samples: 96, dpr: 1.5 }, { rows: 36, samples: 72, dpr: 1.25 }];
+  function shade(x, y) {
+    var r2 = x * x + y * y;
+    if (r2 >= 1) return -1;
+    var z = Math.sqrt(1 - r2), lam = x * LXv + y * LYv + z * LZv;
+    if (lam < 0) lam = 0;
+    var s = 0.04 + 0.62 * Math.pow(1 - lam, 1.9) + 0.22 * r2 * r2 * r2, i, m, d2, c, dx, dy, d, e;
+    for (i = 0; i < maria.length; i++) {
+      m = maria[i]; dx = x - m[0]; dy = y - m[1]; d2 = dx * dx + dy * dy;
+      if (d2 < 9 * m[2] * m[2]) s += m[3] * Math.exp(-d2 / (2 * m[2] * m[2])) * (0.55 + 0.45 * lam);
+    }
+    for (i = 0; i < craters.length; i++) {
+      c = craters[i]; dx = x - c.x; dy = y - c.y;
+      if (dx > 2.2 * c.r || dx < -2.2 * c.r || dy > 2.2 * c.r || dy < -2.2 * c.r) continue;
+      d = Math.sqrt(dx * dx + dy * dy);
+      if (d < c.r) s += c.k * (1 - d / c.r) * 0.9 + 0.04;          // crater floor
+      else { e = (d - c.r) / (0.22 * c.r); s -= c.k * 0.55 * Math.exp(-e * e); }   // bright rim
+    }
+    return s < 0 ? 0 : s > 1 ? 1 : s;
+  }
+
+  /* ── geometry + layers (rebuilt on resize / quality change) ── */
+  var LEVELS = [{ dots: 13000, chain: 1700, dust: 420, dpr: 2 }, { dots: 9000, chain: 1300, dust: 300, dpr: 1.5 }, { dots: 6000, chain: 1000, dust: 200, dpr: 1.25 }];
+  var MAG = 1.12;                        // lens magnification
+  var mcx = 0, mcy = 0, MR = 200, base = null, sharp = null, bx = 0, by = 0, bw = 1, bh = 1;
+  var sx0 = 0, sy0 = 0, sw0 = 1, sh0 = 1, sratio = 1, dotCount = 0;
 
   function layout() {
     var rect = canvas.getBoundingClientRect();
     W = Math.max(1, rect.width); H = Math.max(1, rect.height);
     var lv = LEVELS[quality];
     if (window.innerWidth < 768 && quality === 0) lv = LEVELS[1];   // lighter on phones
-    R = lv.rows; N = lv.samples;
     DPR = Math.min(window.devicePixelRatio || 1, lv.dpr);
     canvas.width = Math.round(W * DPR); canvas.height = Math.round(H * DPR);
     ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-
-    var narrow = W < 520;
-    Wt = Math.min(W * (narrow ? 1.04 : 0.98), 840);
-    spanY = Math.min(H * (narrow ? 0.46 : 0.50), 450);
-    cx = W * 0.5; cy = H * 0.5;
-    var yNear = cy + spanY * 0.58;
-    K = spanY / (1 - sFar);
-    yH = yNear - K;
-    peakPx = spanY * 0.64;
-
-    U = new Float32Array(N + 1); ENV = new Float32Array(N + 1);
-    for (var i = 0; i <= N; i++) { U[i] = i / N; ENV[i] = Math.pow(Math.sin(PI * U[i]), 0.6); }
-    PX = new Float32Array(R * (N + 1)); PY = new Float32Array(R * (N + 1));
-    RB = new Float32Array(R); ROWS_S = new Float32Array(R);
+    mcx = W * 0.5; mcy = H * 0.5;
+    MR = clamp(Math.min(W * 0.36, H * 0.37), 100, 320);
+    buildMoon(lv);
   }
 
-  /* screen → terrain coordinates (inverse of the baseline projection) */
-  function toTerrain(px, py) {
-    var s = clamp((py - yH) / K, sFar, 1);
-    var z = zNear / s;
-    return { u: clamp((px - cx) / (Wt * s) + 0.5, 0.02, 0.98), v: clamp((z - zFar) / (zNear - zFar), 0.02, 0.98) };
+  /* separable box blur (zero-padded); three passes approximate a Gaussian */
+  function boxBlur(a, w, h, r) {
+    var tmp = new Float32Array(a.length), x, y, sum, inv = 1 / (2 * r + 1), add, rem;
+    for (y = 0; y < h; y++) {
+      sum = 0; for (x = -r; x <= r; x++) sum += (x >= 0 && x < w) ? a[y * w + x] : 0;
+      for (x = 0; x < w; x++) {
+        tmp[y * w + x] = sum * inv;
+        add = x + r + 1; rem = x - r;
+        sum += (add < w ? a[y * w + add] : 0) - (rem >= 0 ? a[y * w + rem] : 0);
+      }
+    }
+    for (x = 0; x < w; x++) {
+      sum = 0; for (y = -r; y <= r; y++) sum += (y >= 0 && y < h) ? tmp[y * w + x] : 0;
+      for (y = 0; y < h; y++) {
+        a[y * w + x] = sum * inv;
+        add = y + r + 1; rem = y - r;
+        sum += (add < h ? tmp[add * w + x] : 0) - (rem >= 0 ? tmp[rem * w + x] : 0);
+      }
+    }
+  }
+
+  function buildMoon(lv) {
+    var rnd = seeded(91), i, k, x, y, s, r, p, px, py, n0, tries, f = clamp(MR / 300, 0.6, 1.1);
+
+    /* 1 — haze: the shading painted small, blurred, then enlarged = a moon out of focus */
+    var half = MR * 1.5; bw = bh = half * 2; bx = mcx - half; by = mcy - half;
+    var hn = Math.max(16, Math.round(bw / 5)), cnt = hn * hn, tone = new Float32Array(cnt), msk = new Float32Array(cnt);
+    for (y = 0; y < hn; y++) {
+      for (x = 0; x < hn; x++) {
+        s = shade(((x + 0.5) / hn * 2 - 1) * 1.5, ((y + 0.5) / hn * 2 - 1) * 1.5);
+        if (s >= 0) { tone[y * hn + x] = Math.min(1, s * 1.08); msk[y * hn + x] = 1; }
+      }
+    }
+    for (k = 0; k < 3; k++) { boxBlur(tone, hn, hn, 3); boxBlur(msk, hn, hn, 3); }
+    var lo = mk(hn, hn), lc = lo.getContext('2d'), img = lc.createImageData(hn, hn), d = img.data, q, t, m;
+    for (i = 0; i < cnt; i++) {
+      m = msk[i]; q = i * 4;
+      if (m < 0.004) { d[q + 3] = 0; continue; }
+      t = Math.min(1, tone[i] / m);
+      d[q] = 253 - 118 * t; d[q + 1] = 250 - 106 * t; d[q + 2] = 243 - 76 * t; d[q + 3] = 240 * Math.min(1, m);
+    }
+    lc.putImageData(img, 0, 0);
+    lc.globalCompositeOperation = 'destination-over';                  // champagne aura behind the disc
+    var gg = lc.createRadialGradient(hn / 2, hn / 2, 0, hn / 2, hn / 2, hn / 2);
+    gg.addColorStop(0, 'rgba(255,248,232,0.5)'); gg.addColorStop(0.52, 'rgba(240,223,192,0.40)');
+    gg.addColorStop(0.78, 'rgba(240,223,192,0.12)'); gg.addColorStop(1, 'rgba(240,223,192,0)');
+    lc.fillStyle = gg; lc.fillRect(0, 0, hn, hn);
+    base = mk(bw, bh);
+    var bc = base.getContext('2d');
+    bc.imageSmoothingQuality = 'high'; bc.drawImage(lo, 0, 0, bw, bh);
+
+    bc.lineCap = 'round'; bc.lineWidth = 1.6 * f; bc.strokeStyle = 'rgba(79,84,112,0.28)'; bc.beginPath();   // faint far photons
+    n0 = 0; tries = 0;
+    var nd = Math.round(lv.dust * f * f * 2);
+    while (n0 < nd && tries++ < nd * 40) {
+      x = (rnd() * 2 - 1) * 1.5; y = (rnd() * 2 - 1) * 1.5; r = Math.sqrt(x * x + y * y);
+      p = r < 1 ? Math.max(0, shade(x, y)) * 0.35 : 0.42 * Math.exp(-(r - 1) * 4.5);
+      if (r < 1.5 && rnd() < p) { px = half + x * MR; py = half + y * MR; bc.moveTo(px, py); bc.lineTo(px + 0.01, py); n0++; }
+    }
+    bc.stroke();
+
+    /* 2 — sharp layer: the same moon, resolved (revealed only through the lens) */
+    var sh = MR * 1.3; sw0 = sh0 = sh * 2; sx0 = mcx - sh; sy0 = mcy - sh; sratio = DPR;
+    sharp = mk(sw0 * sratio, sh0 * sratio);
+    var sc = sharp.getContext('2d');
+    sc.setTransform(sratio, 0, 0, sratio, -sx0 * sratio, -sy0 * sratio);       // draw in canvas coordinates
+    sc.imageSmoothingQuality = 'high';
+    sc.drawImage(base, bx, by, bw, bh);                                         // same aura + tone as outside the glass
+
+    sc.save(); sc.beginPath(); sc.arc(mcx, mcy, MR, 0, TAU); sc.clip();
+    var dg = sc.createRadialGradient(mcx - MR * 0.35, mcy - MR * 0.35, 0, mcx, mcy, MR * 1.25);
+    dg.addColorStop(0, 'rgb(255,253,247)'); dg.addColorStop(0.62, 'rgb(247,240,226)'); dg.addColorStop(1, 'rgb(228,219,202)');
+    sc.fillStyle = dg; sc.fillRect(mcx - MR, mcy - MR, MR * 2, MR * 2);
+    sc.globalAlpha = 0.88; sc.drawImage(base, bx, by, bw, bh); sc.globalAlpha = 1;  // the haze's tone under the dots
+
+    /* photons: accepted samples of the shading density (more where the moon is in shadow) */
+    var N = Math.round(lv.dots * f * f), pts = [];
+    tries = 0;
+    while (pts.length < N * 3 && tries++ < N * 18) {
+      x = rnd() * 2 - 1; y = rnd() * 2 - 1; s = shade(x, y);
+      if (s > 0 && rnd() < s * 1.2) pts.push(x, y, s);
+    }
+    dotCount = pts.length / 3;
+    var cls = [[[], 1.4, 'rgba(79,84,112,0.50)'], [[], 1.9, 'rgba(58,64,78,0.68)'], [[], 2.5, 'rgba(35,40,54,0.82)']];
+    for (i = 0; i < pts.length; i += 3) cls[pts[i + 2] < 0.34 ? 0 : pts[i + 2] < 0.62 ? 1 : 2][0].push(mcx + pts[i] * MR, mcy + pts[i + 1] * MR);
+    sc.lineCap = 'round';
+    cls.forEach(function (c) {
+      sc.beginPath();
+      for (var j = 0; j < c[0].length; j += 2) { sc.moveTo(c[0][j], c[0][j + 1]); sc.lineTo(c[0][j] + 0.01, c[0][j + 1]); }
+      sc.lineWidth = c[1] * f; sc.strokeStyle = c[2]; sc.stroke();
+    });
+
+    /* Metropolis chains walk the same density: dwell time = bigger dots, path = the thin trail.
+       Several short chains with small steps, started apart, so a trail reads clearly wherever the lens lands */
+    var NCH = 7, per = Math.round(lv.chain / NCH * Math.min(1, f * f)), chains = [], ux, uy, us, nx, ny, ns, cv, ang, guard;
+    for (var ci = 0; ci < NCH; ci++) {
+      guard = 0;
+      do { ang = (ci / NCH) * TAU + rnd() * 0.7; r = 0.18 + rnd() * 0.62; ux = Math.cos(ang) * r; uy = Math.sin(ang) * r; } while (shade(ux, uy) < 0 && guard++ < 30);
+      us = shade(ux, uy) + 0.1; cv = [[ux, uy, 0]];
+      for (k = 0; k < per; k++) {
+        nx = ux + gauss(rnd) * 0.034; ny = uy + gauss(rnd) * 0.034; ns = shade(nx, ny);
+        if (ns >= 0 && rnd() < (ns + 0.1) / us) { ux = nx; uy = ny; us = ns + 0.1; cv.push([ux, uy, 0]); }
+        else cv[cv.length - 1][2]++;
+      }
+      chains.push(cv);
+    }
+    sc.lineJoin = 'round'; sc.lineWidth = 0.8 * f; sc.strokeStyle = 'rgba(70,84,146,0.62)';
+    chains.forEach(function (cv) {
+      sc.beginPath();
+      cv.forEach(function (v, j) { var a = mcx + v[0] * MR, b2 = mcy + v[1] * MR; if (j) sc.lineTo(a, b2); else sc.moveTo(a, b2); });
+      sc.stroke();
+    });
+    sc.fillStyle = 'rgba(48,58,108,0.70)';
+    chains.forEach(function (cv) {
+      cv.forEach(function (v) { sc.beginPath(); sc.arc(mcx + v[0] * MR, mcy + v[1] * MR, (1.1 + Math.min(2.5, v[2] * 0.45)) * f, 0, TAU); sc.fill(); });
+    });
+    sc.restore();
+
+    sc.beginPath(); n0 = 0; tries = 0;                                          // stray photons just beyond the limb
+    nd = Math.round(lv.dust * f * f);
+    while (n0 < nd && tries++ < nd * 40) {
+      x = (rnd() * 2 - 1) * 1.3; y = (rnd() * 2 - 1) * 1.3; r = Math.sqrt(x * x + y * y);
+      if (r > 1.015 && r < 1.3 && rnd() < Math.exp(-(r - 1) * 6.5)) { sc.moveTo(mcx + x * MR, mcy + y * MR); sc.lineTo(mcx + x * MR + 0.01, mcy + y * MR); n0++; }
+    }
+    sc.lineWidth = 1.5 * f; sc.strokeStyle = 'rgba(79,84,112,0.5)'; sc.stroke();
+    sc.beginPath(); sc.arc(mcx, mcy, MR, 0, TAU); sc.lineWidth = 0.9; sc.strokeStyle = 'rgba(58,64,78,0.18)'; sc.stroke();   // crisp limb
   }
 
   /* ── interaction state ── */
   var ptr = { x: 0, y: 0, seen: false, last: -1e9, touch: false };
   var follow = 0, camX = 0, camY = 0;
   var lens = { x: 0, y: 0, vx: 0, vy: 0, init: false, pulse: 0, pv: 0, ang: -2.2 };
-  var bump = { u: 0.5, v: 0.5, amp: 0 };
   var ripples = [];
-
-  function updateRipples(t) {
-    for (var i = ripples.length - 1; i >= 0; i--) {
-      var r = ripples[i], age = t - r.t0;
-      if (age > 4.6) { ripples.splice(i, 1); continue; }
-      r.rad = age * 0.30;
-      r.amp = 0.30 * Math.exp(-age * 0.85) / (1 + r.rad * 2.5);
-      r.inv = 1 / (2 * 0.05 * 0.05); r.k = 30;
-    }
-  }
-
-  /* ── evaluate the surface and project every row ── */
-  function computeRows(t, ampScale) {
-    var stride = N + 1, p, i, j, a, r;
-    for (p = 0; p < NP; p++) {
-      var q = peaks[p];
-      pkX[p] = q.x + q.ax * Math.sin(t * q.fx + q.ph);
-      pkZ[p] = q.z + q.az * Math.sin(t * q.fz + q.ph * 1.7);
-      pkA[p] = q.amp * (1 + 0.14 * Math.sin(t * q.fa + q.pa));
-      pkI[p] = 1 / (2 * q.sig * q.sig);
-    }
-    var sway = Math.sin(t * 0.13) * 7, swayY = Math.sin(t * 0.1 + 1) * 3;
-    var bumpInv = 1 / (2 * 0.085 * 0.085), nr = ripples.length;
-
-    for (j = 0; j < R; j++) {
-      var v = j / (R - 1), z = zFar + (zNear - zFar) * v, s = zNear / z;
-      var yb = yH + K * s, halfW = Wt * 0.5 * s;
-      var sx = (camX * 40 + sway) * s, sy = (camY * 14 + swayY) * s;
-      RB[j] = yb + sy; ROWS_S[j] = s;
-
-      var na = 0;
-      for (p = 0; p < NP; p++) {
-        var dz = v - pkZ[p], e = dz * dz * pkI[p];
-        if (e < 9) { actF[na] = pkA[p] * Math.exp(-e); actX[na] = pkX[p]; actI[na] = pkI[p]; na++; }
-      }
-      var dzb = v - bump.v, rowB = bump.amp * Math.exp(-dzb * dzb * bumpInv);
-      var base = j * stride, k = peakPx * s * ampScale;
-
-      for (i = 0; i <= N; i++) {
-        var u = U[i], h = 0;
-        for (a = 0; a < na; a++) { var dx = u - actX[a]; h += actF[a] * Math.exp(-dx * dx * actI[a]); }
-        /* low, slow swell keeps every line gently alive even where there is no peak */
-        h += 0.05 + 0.045 * (Math.sin(u * 6.1 + v * 2.3 - t * 0.42) * 0.55 +
-                             Math.sin(u * 10.7 - v * 3.9 + t * 0.31 + 1.7) * 0.30 +
-                             Math.sin(u * 3.2 + v * 7.4 + t * 0.23 + 0.6) * 0.25);
-        if (rowB > 0.002) { var dxb = u - bump.u; h += rowB * Math.exp(-dxb * dxb * bumpInv); }
-        for (r = 0; r < nr; r++) {
-          var rp = ripples[r], dxr = u - rp.u, dzr = (v - rp.v) * 0.8;
-          var xx = Math.sqrt(dxr * dxr + dzr * dzr) - rp.rad;
-          h += rp.amp * Math.exp(-xx * xx * rp.inv) * Math.cos(xx * rp.k);
-        }
-        h *= ENV[i];
-        h = h < 0 ? h * 0.6 : 1 - Math.exp(-1.25 * h);          // soft ceiling, rounded crests
-        PX[base + i] = cx + (u - 0.5) * 2 * halfW + sx;
-        PY[base + i] = yb + sy - h * k;
-      }
-    }
-  }
-
-  /* ── ridgelines: erase what a nearer ridge hides, veil it, draw its line ── */
-  var STOPS = [[102, 118, 156], [58, 64, 78], [140, 124, 104], [58, 64, 78], [102, 118, 156]];
-  var TAPER = 0.2, GS = 12;
-
-  /* flowing colour at screen-x (period = Wt*1.5), sampled into a per-row gradient whose
-     alpha tapers to 0 at both ends, so the far ridgelines dissolve instead of ending in a vertical cut */
-  function rowGradient(xa, xb, x0, period) {
-    var g = ctx.createLinearGradient(xa, 0, xb, 0);
-    for (var k = 0; k <= GS; k++) {
-      var f = k / GS, x = xa + (xb - xa) * f;
-      var ph = (((x - x0) / period) % 1 + 1) % 1 * 4, ii = Math.floor(ph), ff = ph - ii;
-      var c0 = STOPS[ii], c1 = STOPS[ii + 1];
-      var e = sstep(0, TAPER, f) * sstep(0, TAPER, 1 - f);
-      g.addColorStop(f, 'rgba(' + Math.round(c0[0] + (c1[0] - c0[0]) * ff) + ',' + Math.round(c0[1] + (c1[1] - c0[1]) * ff) + ',' +
-        Math.round(c0[2] + (c1[2] - c0[2]) * ff) + ',' + e.toFixed(3) + ')');
-    }
-    return g;
-  }
-
-  function drawRows(t, el) {
-    var stride = N + 1, j, i;
-    var period = Wt * 1.5, x0 = cx - Wt * 0.5 - ((t * 16) % period);
-    ctx.lineJoin = 'round'; ctx.lineCap = 'round';
-
-    for (j = 0; j < R; j++) {
-      var v = j / (R - 1), s = ROWS_S[j];
-      var vis = clamp((el - 0.12 - v * 0.7) / 0.9, 0, 1);
-      if (vis <= 0.003) continue;
-      vis = easeOut(vis);
-      var ra = (0.17 + 0.76 * Math.pow(v, 0.85)) * vis;
-      var base = j * stride, floor = RB[j] + 1.5;
-
-      ctx.beginPath();
-      ctx.moveTo(PX[base], PY[base]);
-      for (i = 1; i <= N; i++) ctx.lineTo(PX[base + i], PY[base + i]);
-      ctx.lineTo(PX[base + N], floor); ctx.lineTo(PX[base], floor); ctx.closePath();
-      ctx.globalCompositeOperation = 'destination-out'; ctx.globalAlpha = 1; ctx.fill();
-      ctx.globalCompositeOperation = 'source-over';
-      /* veil fades toward the row's baseline, so no hard-edged pale band remains under a ridge */
-      var vg = ctx.createLinearGradient(0, floor - peakPx * s * 1.08 - 4, 0, floor);
-      vg.addColorStop(0, 'rgba(' + PEARL + ',1)'); vg.addColorStop(0.62, 'rgba(' + PEARL + ',0.72)'); vg.addColorStop(1, 'rgba(' + PEARL + ',0.08)');
-      ctx.globalAlpha = ra * 0.6; ctx.fillStyle = vg; ctx.fill();
-
-      ctx.beginPath();
-      ctx.moveTo(PX[base], PY[base]);
-      for (i = 1; i <= N; i++) ctx.lineTo(PX[base + i], PY[base + i]);
-      ctx.globalAlpha = ra; ctx.lineWidth = 0.7 + 0.9 * s;
-      ctx.strokeStyle = rowGradient(PX[base], PX[base + N], x0, period); ctx.stroke();
-    }
-    ctx.globalAlpha = 1;
-  }
-
-  /* dissolve the terrain's outer edge so it floats in the haze (radius grows on entrance) */
-  function applyMask(el) {
-    var rv = 0.22 + 0.78 * easeOut(el / 2.4);
-    var rx = Wt * 0.56 * rv, ry = Math.min(H * 0.5, spanY * 1.2) * rv;
-    ctx.save();
-    ctx.globalCompositeOperation = 'destination-in';
-    ctx.translate(cx, cy + spanY * 0.02);
-    ctx.scale(1, ry / rx);
-    var g = ctx.createRadialGradient(0, 0, rx * 0.30, 0, 0, rx);
-    g.addColorStop(0, 'rgba(0,0,0,1)'); g.addColorStop(0.5, 'rgba(0,0,0,0.78)');
-    g.addColorStop(0.8, 'rgba(0,0,0,0.22)'); g.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = g; ctx.fillRect(-6000, -6000, 12000, 12000);
-    ctx.restore();
-
-    /* nearest rows dissolve downward: no flat bottom edge */
-    var yNear = cy + spanY * 0.58, y1 = yNear - spanY * 0.46, y2 = yNear + 4;
-    var lg = ctx.createLinearGradient(0, y1, 0, y2);
-    lg.addColorStop(0, 'rgba(0,0,0,1)'); lg.addColorStop(0.4, 'rgba(0,0,0,0.72)');
-    lg.addColorStop(0.75, 'rgba(0,0,0,0.22)'); lg.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.save(); ctx.globalCompositeOperation = 'destination-in';
-    ctx.fillStyle = lg; ctx.fillRect(0, 0, W, H);
-    ctx.restore();
-  }
-
-  /* soft moon-glow behind everything (destination-over keeps lines on top).
-     The radius always fits inside the canvas, so the gradient reaches 0 before any edge. */
-  function drawHalo(t, el) {
-    var ha = easeOut(el / 1.8);
-    var gx = cx + W * 0.04, gy = cy - H * 0.06;
-    var fit = Math.min(gx, W - gx, gy, H - gy);
-    var rg = fit * 0.97 * (1 + 0.025 * Math.sin(t * 0.4));
-    ctx.save();
-    ctx.globalCompositeOperation = 'destination-over';
-    var g = ctx.createRadialGradient(gx, gy, 0, gx, gy, rg);
-    var st = [[0, 0.92, PEARL], [0.22, 0.62, PEARL], [0.45, 0.34, CHAMP], [0.68, 0.14, CHAMP], [0.86, 0.045, DUSK], [1, 0, DUSK]];
-    for (var i = 0; i < st.length; i++) g.addColorStop(st[i][0], 'rgba(' + st[i][2] + ',' + (st[i][1] * ha).toFixed(3) + ')');
-    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-    ctx.restore();
-  }
 
   /* ── liquid-glass lens ── */
   var MORPH = [[0.045, 2, 0.19, 0.0], [0.025, 3, 0.13, 1.7], [0.012, 5, 0.09, 3.1]];
@@ -265,9 +236,10 @@
   }
 
   function updateLens(dt, t, el) {
-    var restX = W * 0.56, restY = H * 0.46;
-    var idleX = restX + W * 0.15 * Math.sin(t * 0.23 + 1.2) + W * 0.05 * Math.sin(t * 0.61);
-    var idleY = restY + H * 0.10 * Math.sin(t * 0.31) + H * 0.035 * Math.sin(t * 0.77 + 2);
+    var restX = mcx + Math.min(W * 0.06, MR * 0.15), restY = mcy - Math.min(H * 0.04, MR * 0.08);   // idle drift is sized by the moon, not the page
+    var ax = Math.min(W * 0.15, MR * 0.40), ay = Math.min(H * 0.10, MR * 0.28);
+    var idleX = restX + ax * Math.sin(t * 0.23 + 1.2) + ax * 0.33 * Math.sin(t * 0.61);
+    var idleY = restY + ay * Math.sin(t * 0.31) + ay * 0.35 * Math.sin(t * 0.77 + 2);
     var want = (ptr.seen && (ptr.touch || performance.now() - ptr.last < 3200)) ? 1 : 0;
     follow += (want - follow) * (1 - Math.exp(-dt * 2.2));
     var tx = idleX, ty = idleY;
@@ -295,16 +267,12 @@
       lens.ang += d * (1 - Math.exp(-dt * 9));
     }
 
-    var tcx = ptr.seen ? clamp((ptr.x - cx) / (W * 0.6), -1, 1) : 0;
-    var tcy = ptr.seen ? clamp((ptr.y - cy) / (H * 0.6), -1, 1) : 0;
+    var tcx = ptr.seen ? clamp((ptr.x - mcx) / (W * 0.6), -1, 1) : 0;
+    var tcy = ptr.seen ? clamp((ptr.y - mcy) / (H * 0.6), -1, 1) : 0;
     camX += (tcx * follow - camX) * (1 - Math.exp(-dt * 2.4));
     camY += (tcy * follow - camY) * (1 - Math.exp(-dt * 2.4));
-
-    var bt = toTerrain(lens.x, lens.y + ry0() * 0.55), bk = 1 - Math.exp(-dt * 6);
-    bump.u += (bt.u - bump.u) * bk; bump.v += (bt.v - bump.v) * bk;
-    bump.amp += ((0.18 + 0.34 * follow) * easeOut(el / 2) - bump.amp) * (1 - Math.exp(-dt * 3));
   }
-  function lensR() { return clamp(Math.min(W, H) * 0.15, 64, 104); }
+  function lensR() { return clamp(Math.min(W, H) * 0.17, W < 768 ? 50 : 70, 118); }
   function ry0() { return lensR() * 0.97; }
 
   function lensGeom(el) {
@@ -314,53 +282,31 @@
              str: clamp(sp * 0.00055, 0, 0.26), ang: lens.ang };
   }
 
-  /* before the halo: cast a shadow, then knock the lines out from under the glass */
-  function lensKnock(t, L) {
+  /* a soft contact shadow under the glass */
+  function lensShadow(L) {
     if (L.sc < 0.01) return;
     ctx.save();
     ctx.translate(L.x + L.rx * 0.10 * L.sc, L.y + L.ry * 0.92 * L.sc);
     ctx.scale(1, 0.30);
     var sg = ctx.createRadialGradient(0, 0, 0, 0, 0, L.rx * 1.05 * L.sc);
-    sg.addColorStop(0, 'rgba(' + INK + ',0.26)'); sg.addColorStop(1, 'rgba(' + INK + ',0)');
+    sg.addColorStop(0, 'rgba(' + INK + ',0.24)'); sg.addColorStop(1, 'rgba(' + INK + ',0)');
     ctx.fillStyle = sg; ctx.fillRect(-L.rx * 1.3 * L.sc, -L.rx * 1.3 * L.sc, L.rx * 2.6 * L.sc, L.rx * 2.6 * L.sc);
     ctx.restore();
-    ctx.save();
-    ctx.globalCompositeOperation = 'destination-out'; ctx.globalAlpha = 0.97;
-    lensPath(ctx, L.x, L.y, L.rx * L.sc, L.ry * L.sc, 1, t, L.str, L.ang); ctx.fill();
-    ctx.restore();
   }
 
-  /* the magnified wireframe seen through the glass */
-  function drawMesh(L, M) {
-    var stride = N + 1, j, i;
-    var vx = L.rx * L.sc * 1.2 / M, vy = L.ry * L.sc * 1.2 / M;
-    var jA = R, jB = -1;
-    for (j = 0; j < R; j++) {
-      if (RB[j] >= L.y - vy && RB[j] - peakPx * ROWS_S[j] <= L.y + vy) { if (j < jA) jA = j; if (j > jB) jB = j; }
-    }
-    if (jB < jA) return;
-    var mid = (jA + jB) >> 1, mb = mid * stride, i0 = 0, i1 = N;
-    for (i = 0; i <= N; i++) { if (PX[mb + i] >= L.x - vx - 30) { i0 = Math.max(0, i - 1); break; } }
-    for (i = N; i >= 0; i--) { if (PX[mb + i] <= L.x + vx + 30) { i1 = Math.min(N, i + 1); break; } }
-
-    ctx.lineJoin = 'round';
-    for (j = jA; j <= jB; j++) {                                   // rows
-      var b = j * stride, v = j / (R - 1);
-      ctx.beginPath(); ctx.moveTo(PX[b + i0], PY[b + i0]);
-      for (i = i0 + 1; i <= i1; i++) ctx.lineTo(PX[b + i], PY[b + i]);
-      ctx.strokeStyle = 'rgba(' + SLATE + ',' + (0.30 + 0.45 * v).toFixed(3) + ')';
-      ctx.lineWidth = 0.75; ctx.stroke();
-    }
-    ctx.strokeStyle = 'rgba(' + SLATE + ',0.26)'; ctx.lineWidth = 0.6;
-    for (i = i0; i <= i1; i += 3) {                                // columns
-      ctx.beginPath(); ctx.moveTo(PX[jA * stride + i], PY[jA * stride + i]);
-      for (j = jA + 1; j <= jB; j++) ctx.lineTo(PX[j * stride + i], PY[j * stride + i]);
-      ctx.stroke();
-    }
+  /* the resolved moon, magnified a touch and shifted a touch (parallax) as seen through the glass */
+  function blitSharp(L) {
+    var a = L.rx * L.sc * 1.55, b = L.ry * L.sc * 1.55, ox = camX * -7, oy = camY * -5;
+    var qx = L.x - a / MAG - ox, qy = L.y - b / MAG - oy, qw = 2 * a / MAG, qh = 2 * b / MAG;
+    var x0 = Math.max(qx, sx0), y0 = Math.max(qy, sy0), x1 = Math.min(qx + qw, sx0 + sw0), y1 = Math.min(qy + qh, sy0 + sh0);
+    if (x1 <= x0 || y1 <= y0) return;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(sharp, (x0 - sx0) * sratio, (y0 - sy0) * sratio, (x1 - x0) * sratio, (y1 - y0) * sratio,
+                  L.x + (x0 + ox - L.x) * MAG, L.y + (y0 + oy - L.y) * MAG, (x1 - x0) * MAG, (y1 - y0) * MAG);
   }
 
-  /* after the halo: the glass itself */
-  function lensBody(t, L) {
+  /* the glass itself */
+  function lensBody(t, L, el) {
     if (L.sc < 0.01) return;
     var x = L.x, y = L.y, rx = L.rx * L.sc, ry = L.ry * L.sc, c = ctx;
 
@@ -372,11 +318,10 @@
     c.fillStyle = bg; c.fill();
     c.restore();
 
-    c.save();                                                      // magnified mesh, clipped to the glass
+    c.save();                                                      // the resolved moon, clipped to the glass
     lensPath(c, x, y, rx, ry, 0.985, t, L.str, L.ang); c.clip();
-    var M = 1.55;
-    c.translate(x, y); c.scale(M, M); c.translate(-x, -y);
-    drawMesh(L, M);
+    c.globalAlpha = easeOut((el - 1.1) / 0.9);
+    blitSharp(L);
     c.restore();
 
     c.save();                                                      // thickness: soft frost at the edge
@@ -421,19 +366,40 @@
     c.restore();
   }
 
+  /* ── the haze moon (drawn from one prebuilt layer) + click rings ── */
+  function drawMoon(el) {
+    var a = easeOut(el / 1.9), sc = 0.955 + 0.045 * easeOut(el / 2.6);
+    if (a <= 0.001) return;
+    ctx.save();
+    ctx.globalAlpha = a;
+    ctx.translate(mcx, mcy); ctx.scale(sc, sc); ctx.translate(-mcx, -mcy);
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(base, bx, by, bw, bh);
+    ctx.restore();
+  }
+
+  function drawRipples(t) {
+    for (var i = ripples.length - 1; i >= 0; i--) {
+      var r = ripples[i], age = t - r.t0;
+      if (age > 1.9) { ripples.splice(i, 1); continue; }
+      var k = easeOut(age / 1.9), rad = 16 + 240 * k, al = (1 - k) * (1 - k);
+      ctx.beginPath(); ctx.arc(r.x, r.y, rad, 0, TAU);
+      ctx.strokeStyle = 'rgba(' + PEARL + ',' + (al * 0.85).toFixed(3) + ')'; ctx.lineWidth = 0.8 + 2.2 * (1 - k); ctx.stroke();
+      ctx.beginPath(); ctx.arc(r.x + 0.8, r.y + 0.8, rad, 0, TAU);
+      ctx.strokeStyle = 'rgba(' + SLATE + ',' + (al * 0.2).toFixed(3) + ')'; ctx.lineWidth = 0.8; ctx.stroke();
+    }
+  }
+
   /* ── one frame ── */
   function draw(dt, el) {
     ctx.clearRect(0, 0, W, H);
     if (el < 0) return;
     updateLens(dt, simT, el);
-    updateRipples(simT);
     var L = lensGeom(el);
-    computeRows(simT, easeOut((el - 0.1) / 2.4) * (1 + 0.03 * Math.sin(simT * 0.5)));
-    drawRows(simT, el);
-    applyMask(el);
-    lensKnock(simT, L);
-    drawHalo(simT, el);
-    lensBody(simT, L);
+    drawMoon(el);
+    drawRipples(simT);
+    lensShadow(L);
+    lensBody(simT, L, el);
   }
 
   function frame(ts) {
@@ -468,9 +434,8 @@
     if (e.target && e.target.closest && e.target.closest('a,button,input,textarea,nav')) return;
     onMove(e);
     if (!started || reduced) return;
-    var tp = toTerrain(ptr.x, ptr.y);
-    ripples.push({ u: tp.u, v: tp.v, t0: simT, rad: 0, amp: 0.3, inv: 1 / (2 * 0.05 * 0.05), k: 30 });
-    if (ripples.length > 5) ripples.shift();
+    ripples.push({ x: ptr.x, y: ptr.y, t0: simT });
+    if (ripples.length > 4) ripples.shift();
     lens.pv += 6.5;                                      // a little squeeze-and-release on the glass
   }
   function onUp(e) { if (e.pointerType === 'touch') { ptr.touch = false; ptr.last = performance.now(); } }
@@ -491,6 +456,7 @@
     window.removeEventListener('pointerup', onUp);
     document.documentElement.removeEventListener('pointerleave', onLeave);
     document.removeEventListener('visibilitychange', onVis);
+    base = sharp = null;
     if (window.__vrHomeTerrainStop === cleanup) window.__vrHomeTerrainStop = null;
   }
 
@@ -507,5 +473,5 @@
   else raf = requestAnimationFrame(frame);
 
   /* test hook (no effect on the page): lets tooling read the current state */
-  window.__vrHeroDebug = function () { return { quality: quality, R: R, N: N, started: started, simT: simT, ripples: ripples.length }; };
+  window.__vrHeroDebug = function () { return { quality: quality, dots: dotCount, MR: MR, started: started, simT: simT, ripples: ripples.length }; };
 })();
