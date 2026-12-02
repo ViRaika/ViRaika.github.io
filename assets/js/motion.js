@@ -20,6 +20,7 @@
   var ptr = { x: window.innerWidth * 0.6, y: window.innerHeight * 0.4, seen: false };
   var p1 = { x: ptr.x, y: ptr.y }, p2 = { x: ptr.x, y: ptr.y };
   var spotRaf = 0, spotLast = 0;
+  var par = { x: 0, y: 0 };                       // smoothed pointer, -1..1: drives the depth parallax of the lights
 
   function spotTick(ts) {
     var dt = Math.min(0.05, (ts - (spotLast || ts)) / 1000);
@@ -27,9 +28,12 @@
     var a = 1 - Math.exp(-dt * 5.5), b = 1 - Math.exp(-dt * 2.0);
     p1.x += (ptr.x - p1.x) * a; p1.y += (ptr.y - p1.y) * a;
     p2.x += (ptr.x - p2.x) * b; p2.y += (ptr.y - p2.y) * b;
+    var pc = 1 - Math.exp(-dt * 1.5), ptx = (ptr.x / window.innerWidth - 0.5) * 2, pty = (ptr.y / window.innerHeight - 0.5) * 2;
+    par.x += (ptx - par.x) * pc; par.y += (pty - par.y) * pc;
+    amb.style.setProperty('--par-x', par.x.toFixed(3)); amb.style.setProperty('--par-y', par.y.toFixed(3));
     s1.style.transform = 'translate3d(' + p1.x.toFixed(1) + 'px,' + p1.y.toFixed(1) + 'px,0)';
     s2.style.transform = 'translate3d(' + p2.x.toFixed(1) + 'px,' + p2.y.toFixed(1) + 'px,0)';
-    if (Math.abs(ptr.x - p2.x) + Math.abs(ptr.y - p2.y) > 0.4) {
+    if (Math.abs(ptr.x - p2.x) + Math.abs(ptr.y - p2.y) > 0.4 || Math.abs(ptx - par.x) + Math.abs(pty - par.y) > 0.004) {
       spotRaf = requestAnimationFrame(spotTick);
     } else { spotRaf = 0; spotLast = 0; }
   }

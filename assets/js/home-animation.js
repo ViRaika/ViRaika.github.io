@@ -1,9 +1,11 @@
 /* ============================================================
-   home-animation.js — the photon moon
-   The moon is a probability density: every dot is one sampled photon, and a
-   Metropolis chain wanders through the same density, leaving a thin trail.
-   Outside the lens the moon is only a soft haze; the liquid-glass lens
-   resolves it. Every layer is drawn once — each frame is a clipped blit.
+   home-animation.js — the photon moon (live)
+   The moon is a probability density. Out of focus it is a soft, lit sphere;
+   the liquid-glass lens resolves it. Inside the lens every photon is a live
+   sample of that density (drifting, twinkling, being re-drawn from it), and a
+   set of Metropolis walkers keep wandering through it, leaving fading trails
+   with pulses travelling along them. The sphere itself is baked once; the
+   particles are simulated and drawn every frame, only where the lens is.
    ============================================================ */
 (function () {
   if (window.__vrHomeTerrainStop) window.__vrHomeTerrainStop();
@@ -17,10 +19,11 @@
   var gated = document.documentElement.classList.contains('vr-js');
 
   var PI = Math.PI, TAU = PI * 2;
-  var raf = 0, resizeTimer = 0, paused = false;
+  var raf = 0, resizeTimer = 0, paused = false, vis = true, io = null;
   var W = 1, H = 1, DPR = 1;
   var started = !gated, tStart = 0, simT = reduced ? 9 : 0, lastTs = 0;
-  var quality = 0, ftSum = 0, ftN = 0;
+  var pinned = typeof window.__vrQ === 'number';                  // test hook: pin the quality level
+  var quality = pinned ? window.__vrQ : 0, ftSum = 0, ftN = 0;
 
   /* ── palette (Moon haze + atmosphere) ── */
   var INK = '35,40,54', PEARL = '253,250,243', CHAMP = '240,223,192',
@@ -35,41 +38,26 @@
   function gauss(r) { return Math.sqrt(-2 * Math.log(r() + 1e-9)) * Math.cos(TAU * r()); }
   function mk(w, h) { var c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h)); return c; }
 
-  /* ── the moon's shading on the unit disc: 0 = lit, 1 = shadow, -1 = outside ── */
+  /* ── the moon's terrain: maria (broad dark seas) and craters, in unit-disc coordinates ── */
   var mrng = seeded(2027), craters = [];
   var maria = [[-0.30, -0.10, 0.30, 0.50], [0.20, -0.32, 0.20, 0.42], [0.32, 0.22, 0.28, 0.46],
                [-0.10, 0.42, 0.18, 0.34], [-0.48, 0.30, 0.12, 0.26], [0.06, 0.02, 0.16, 0.28]];
-  for (var ci = 0; ci < 48; ci++) {
-    var cr = 0.016 + 0.075 * Math.pow(mrng(), 2.3), ca = mrng() * TAU, cd = Math.sqrt(mrng()) * 0.9;
-    craters.push({ x: Math.cos(ca) * cd, y: Math.sin(ca) * cd, r: cr, k: 0.3 + 0.35 * mrng() });
+  for (var ci = 0; ci < 120; ci++) {
+    var cr = 0.010 + 0.080 * Math.pow(mrng(), 2.6), ca = mrng() * TAU, cd = Math.sqrt(mrng()) * 0.94;
+    craters.push({ x: Math.cos(ca) * cd, y: Math.sin(ca) * cd, r: cr, k: mrng() });
   }
-  var LXv = -0.52, LYv = -0.47, LZv = 0.71;                       // light from the upper left
-
-  function shade(x, y) {
-    var r2 = x * x + y * y;
-    if (r2 >= 1) return -1;
-    var z = Math.sqrt(1 - r2), lam = x * LXv + y * LYv + z * LZv;
-    if (lam < 0) lam = 0;
-    var s = 0.04 + 0.62 * Math.pow(1 - lam, 1.9) + 0.22 * r2 * r2 * r2, i, m, d2, c, dx, dy, d, e;
-    for (i = 0; i < maria.length; i++) {
-      m = maria[i]; dx = x - m[0]; dy = y - m[1]; d2 = dx * dx + dy * dy;
-      if (d2 < 9 * m[2] * m[2]) s += m[3] * Math.exp(-d2 / (2 * m[2] * m[2])) * (0.55 + 0.45 * lam);
-    }
-    for (i = 0; i < craters.length; i++) {
-      c = craters[i]; dx = x - c.x; dy = y - c.y;
-      if (dx > 2.2 * c.r || dx < -2.2 * c.r || dy > 2.2 * c.r || dy < -2.2 * c.r) continue;
-      d = Math.sqrt(dx * dx + dy * dy);
-      if (d < c.r) s += c.k * (1 - d / c.r) * 0.9 + 0.04;          // crater floor
-      else { e = (d - c.r) / (0.22 * c.r); s -= c.k * 0.55 * Math.exp(-e * e); }   // bright rim
-    }
-    return s < 0 ? 0 : s > 1 ? 1 : s;
-  }
+  var LXv = -0.55, LYv = -0.50, LZv = 0.67;                       // key light: upper left, towards the viewer
+  (function () { var l = Math.sqrt(LXv * LXv + LYv * LYv + LZv * LZv); LXv /= l; LYv /= l; LZv /= l; })();
 
   /* ── geometry + layers (rebuilt on resize / quality change) ── */
-  var LEVELS = [{ dots: 13000, chain: 1700, dust: 420, dpr: 2 }, { dots: 9000, chain: 1300, dust: 300, dpr: 1.5 }, { dots: 6000, chain: 1000, dust: 200, dpr: 1.25 }];
+  var LEVELS = [
+    { photons: 8400, walkers: 22, dust: 300, dpr: 2,    G: 440 },
+    { photons: 5600, walkers: 16, dust: 220, dpr: 1.5,  G: 360 },
+    { photons: 3400, walkers: 11, dust: 150, dpr: 1.25, G: 280 }
+  ];
   var MAG = 1.12;                        // lens magnification
-  var mcx = 0, mcy = 0, MR = 200, base = null, sharp = null, bx = 0, by = 0, bw = 1, bh = 1;
-  var sx0 = 0, sy0 = 0, sw0 = 1, sh0 = 1, sratio = 1, dotCount = 0;
+  var mcx = 0, mcy = 0, MR = 200, FS = 1, base = null, sharp = null, bx = 0, by = 0, bw = 1, bh = 1;
+  var sx0 = 0, sy0 = 0, sw0 = 1, sh0 = 1, sratio = 1, parts = {};
 
   function layout() {
     var rect = canvas.getBoundingClientRect();
@@ -81,7 +69,12 @@
     ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
     mcx = W * 0.5; mcy = H * 0.5;
     MR = clamp(Math.min(W * 0.36, H * 0.37), 100, 320);
+    FS = clamp(MR / 300, 0.6, 1.1);                                 // size factor for dots, trails, glows
+    var tA = performance.now();
     buildMoon(lv);
+    var tB = performance.now();
+    buildLife(lv);
+    parts.life = Math.round(performance.now() - tB); parts.moon = Math.round(tB - tA);
   }
 
   /* separable box blur (zero-padded); three passes approximate a Gaussian */
@@ -105,111 +98,272 @@
     }
   }
 
-  function buildMoon(lv) {
-    var rnd = seeded(91), i, k, x, y, s, r, p, px, py, n0, tries, f = clamp(MR / 300, 0.6, 1.1);
+  /* smooth value noise on a 64x64 wrapped lattice (surface grain) */
+  var NZ = null;
+  function vnoise(u, v, f) {
+    var x = (u * 0.5 + 0.5) * f, y = (v * 0.5 + 0.5) * f, xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi;
+    fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
+    var x0 = xi & 63, x1 = (xi + 1) & 63, y0 = yi & 63, y1 = (yi + 1) & 63;
+    var a = NZ[y0 * 64 + x0], b = NZ[y0 * 64 + x1], c = NZ[y1 * 64 + x0], d = NZ[y1 * 64 + x1];
+    return a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy;
+  }
 
-    /* 1 — haze: the shading painted small, blurred, then enlarged = a moon out of focus */
-    var half = MR * 1.5; bw = bh = half * 2; bx = mcx - half; by = mcy - half;
-    var hn = Math.max(16, Math.round(bw / 5)), cnt = hn * hn, tone = new Float32Array(cnt), msk = new Float32Array(cnt);
-    for (y = 0; y < hn; y++) {
-      for (x = 0; x < hn; x++) {
-        s = shade(((x + 0.5) / hn * 2 - 1) * 1.5, ((y + 0.5) / hn * 2 - 1) * 1.5);
-        if (s >= 0) { tone[y * hn + x] = Math.min(1, s * 1.08); msk[y * hn + x] = 1; }
+  /* ── the lit sphere, baked once ──
+     A heightfield of craters gives the surface relief; every pixel is then lit from the key light with a
+     wrapped-Lambert term (soft terminator), cool earthshine on the dark limb, a faint sheen, and maria tint.
+     Also returns the "darkness" map — the probability density the photons and walkers sample. */
+  var texCv = null, densG = null, Gd = 1;
+  var BUMP = 0.30;
+
+  function bakeMoon(G) {
+    if (!NZ) { var nr = seeded(515); NZ = new Float32Array(4096); for (var q = 0; q < 4096; q++) NZ[q] = nr(); }
+    var n = G * G, hh = new Float32Array(n), i, j, k, c, cx, cy, rp, dep, x0, x1, y0, y1, dx, dy, d, h;
+
+    for (k = 0; k < craters.length; k++) {
+      c = craters[k];
+      cx = (c.x + 1) * 0.5 * G; cy = (c.y + 1) * 0.5 * G; rp = Math.max(1.5, c.r * 0.5 * G);
+      dep = c.r * (0.26 + 0.30 * c.k);
+      x0 = Math.max(1, Math.floor(cx - rp * 1.9)); x1 = Math.min(G - 2, Math.ceil(cx + rp * 1.9));
+      y0 = Math.max(1, Math.floor(cy - rp * 1.9)); y1 = Math.min(G - 2, Math.ceil(cy + rp * 1.9));
+      for (j = y0; j <= y1; j++) {
+        for (i = x0; i <= x1; i++) {
+          dx = (i + 0.5 - cx) / rp; dy = (j + 0.5 - cy) / rp; d = Math.sqrt(dx * dx + dy * dy);
+          h = d < 1 ? -dep * (1 - d * d) : 0;                                   // bowl
+          h += dep * 0.42 * Math.exp(-((d - 1.02) * (d - 1.02)) / 0.06);         // raised rim
+          hh[j * G + i] += h;
+        }
       }
     }
-    for (k = 0; k < 3; k++) { boxBlur(tone, hn, hn, 3); boxBlur(msk, hn, hn, 3); }
-    var lo = mk(hn, hn), lc = lo.getContext('2d'), img = lc.createImageData(hn, hn), d = img.data, q, t, m;
-    for (i = 0; i < cnt; i++) {
-      m = msk[i]; q = i * 4;
-      if (m < 0.004) { d[q + 3] = 0; continue; }
-      t = Math.min(1, tone[i] / m);
-      d[q] = 253 - 118 * t; d[q + 1] = 250 - 106 * t; d[q + 2] = 243 - 76 * t; d[q + 3] = 240 * Math.min(1, m);
+
+    var rgba = new Uint8ClampedArray(n * 4), dens = new Float32Array(n);
+    var hx = LXv, hy = LYv, hz = LZv + 1, hl = Math.sqrt(hx * hx + hy * hy + hz * hz); hx /= hl; hy /= hl; hz /= hl;
+    var mn = maria.length, mcut = [], minv = [];
+    for (k = 0; k < mn; k++) { mcut.push(9 * maria[k][2] * maria[k][2]); minv.push(1 / (2 * maria[k][2] * maria[k][2])); }
+    var kG = G * 0.25 * BUMP, u, v, r2, r, z, gx, gy, zf, nx, ny, nl, dl, w, df, s, cr, cg, cb, ma, m, d2, nzv, alb, rim, cool, sp, hv, lum, p4, outside;
+
+    for (j = 0; j < G; j++) {
+      for (i = 0; i < G; i++) {
+        u = (i + 0.5) / G * 2 - 1; v = (j + 0.5) / G * 2 - 1;
+        r2 = u * u + v * v; outside = r2 > 1;
+        if (r2 > 1.09) { dens[j * G + i] = 0; continue; }                          // far corners are never sampled
+        if (outside) { r = Math.sqrt(r2); u /= r; v /= r; r2 = 1; }               // extend the limb outward (no dark fringe when scaled)
+        z = Math.sqrt(Math.max(0, 1 - r2));
+        gx = 0; gy = 0;
+        if (!outside && i > 0 && i < G - 1 && j > 0 && j < G - 1) {
+          gx = (hh[j * G + i + 1] - hh[j * G + i - 1]) * kG;
+          gy = (hh[(j + 1) * G + i] - hh[(j - 1) * G + i]) * kG;
+        }
+        zf = 0.25 + 0.75 * z;                                                      // relief foreshortens toward the limb
+        nx = u - gx * zf; ny = v - gy * zf; nl = Math.sqrt(nx * nx + ny * ny + z * z) || 1;
+        dl = (nx * LXv + ny * LYv + z * LZv) / nl;
+        w = clamp((dl + 0.20) / 1.20, 0, 1);                                       // wrapped light: the terminator is a soft ramp, not a line
+        df = 0.55 * w + 0.45 * (w * w * (3 - 2 * w));
+
+        if (df < 0.5) { s = df * 2; cr = 118 + 76 * s; cg = 128 + 70 * s; cb = 160 + 54 * s; }       // dusk-blue shadow → soft pearl-grey
+        else { s = (df - 0.5) * 2; cr = 192 + 54 * s; cg = 198 + 46 * s; cb = 214 + 22 * s; }        // → warm pearl highlight
+
+        ma = 0;
+        for (k = 0; k < mn; k++) {
+          m = maria[k]; dx = u - m[0]; dy = v - m[1]; d2 = dx * dx + dy * dy;
+          if (d2 < mcut[k]) ma += m[3] * Math.exp(-d2 * minv[k]);
+        }
+        if (ma > 0.8) ma = 0.8;
+        nzv = vnoise(u, v, 9) * 0.6 + vnoise(u, v, 27) * 0.4;
+        alb = 1 - 0.30 * ma + (nzv - 0.5) * 0.12;
+        cr *= alb; cg *= alb; cb *= (alb + 0.06 * ma);
+
+        rim = 1 - z; rim = rim * rim * rim;                                         // atmospheric scatter / earthshine on the limb
+        cool = rim * (1 - 0.65 * df) * 0.36;
+        cr += 52 * cool + 10 * rim * df; cg += 60 * cool + 6 * rim * df; cb += 84 * cool;
+        hv = (nx * hx + ny * hy + z * hz) / nl;
+        if (hv > 0.82) { sp = Math.pow(hv, 28) * 0.07 * df * 255; cr += sp; cg += sp; cb += sp; }
+
+        p4 = (j * G + i) * 4;
+        rgba[p4] = cr; rgba[p4 + 1] = cg; rgba[p4 + 2] = cb; rgba[p4 + 3] = 255;
+        lum = (0.3 * Math.min(255, cr) + 0.59 * Math.min(255, cg) + 0.11 * Math.min(255, cb)) / 255;
+        dens[j * G + i] = outside ? 0 : clamp((0.97 - lum) / 0.45, 0, 1);
+      }
     }
-    lc.putImageData(img, 0, 0);
-    lc.globalCompositeOperation = 'destination-over';                  // champagne aura behind the disc
-    var gg = lc.createRadialGradient(hn / 2, hn / 2, 0, hn / 2, hn / 2, hn / 2);
-    gg.addColorStop(0, 'rgba(255,248,232,0.5)'); gg.addColorStop(0.52, 'rgba(240,223,192,0.40)');
-    gg.addColorStop(0.78, 'rgba(240,223,192,0.12)'); gg.addColorStop(1, 'rgba(240,223,192,0)');
-    lc.fillStyle = gg; lc.fillRect(0, 0, hn, hn);
+    texCv = mk(G, G);
+    var tc = texCv.getContext('2d'), id = tc.createImageData(G, G);
+    id.data.set(rgba); tc.putImageData(id, 0, 0);
+    densG = dens; Gd = G;
+  }
+
+  /* erase everything outside radius R softly (anti-aliased limb — no stroke, no outline) */
+  function limbMask(c, cx, cy, R, soft) {
+    c.globalCompositeOperation = 'destination-in';
+    var g = c.createRadialGradient(cx, cy, Math.max(0, R - soft * 1.4), cx, cy, R + soft * 0.6);
+    g.addColorStop(0, 'rgba(0,0,0,1)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+    c.fillStyle = g; c.fillRect(0, 0, c.canvas.width, c.canvas.height);
+    c.globalCompositeOperation = 'source-over';
+  }
+
+  /* what surrounds a floating moon: a soft cast shadow away from the light, a warm glow on the lit side,
+     and a cool scatter hugging the dark limb. Coordinates: moon centre (cx,cy), radius R. */
+  function atmosphere(c, cx, cy, R) {
+    var g, gx, gy;
+    gx = cx + 0.17 * R; gy = cy + 0.22 * R;
+    g = c.createRadialGradient(gx, gy, 0, gx, gy, R);
+    g.addColorStop(0, 'rgba(' + SLATE + ',0.20)'); g.addColorStop(0.6, 'rgba(' + SLATE + ',0.09)'); g.addColorStop(1, 'rgba(' + SLATE + ',0)');
+    c.fillStyle = g; c.fillRect(cx - 1.5 * R, cy - 1.5 * R, 3 * R, 3 * R);
+
+    gx = cx - 0.05 * R; gy = cy - 0.06 * R;
+    g = c.createRadialGradient(gx, gy, 0, gx, gy, 1.28 * R);
+    g.addColorStop(0, 'rgba(255,247,230,0.46)'); g.addColorStop(0.70, 'rgba(255,243,222,0.34)');
+    g.addColorStop(0.80, 'rgba(250,236,208,0.25)'); g.addColorStop(0.90, 'rgba(244,228,198,0.10)'); g.addColorStop(1, 'rgba(240,223,192,0)');
+    c.fillStyle = g; c.fillRect(cx - 1.5 * R, cy - 1.5 * R, 3 * R, 3 * R);
+
+    gx = cx + 0.04 * R; gy = cy + 0.05 * R;
+    g = c.createRadialGradient(gx, gy, R * 0.86, gx, gy, 1.2 * R);
+    g.addColorStop(0, 'rgba(150,172,228,0)'); g.addColorStop(0.18, 'rgba(150,172,228,0.15)');
+    g.addColorStop(0.50, 'rgba(150,172,228,0.05)'); g.addColorStop(1, 'rgba(150,172,228,0)');
+    c.fillStyle = g; c.fillRect(cx - 1.5 * R, cy - 1.5 * R, 3 * R, 3 * R);
+  }
+
+  function buildMoon(lv) {
+    var G = Math.min(lv.G, Math.max(160, Math.round(MR * 2 * 1.7))), i, k, p, a, q;
+    var t0 = performance.now();
+    bakeMoon(G);
+    parts.bake = Math.round(performance.now() - t0); t0 = performance.now();
+
+    /* 1 — haze: the same sphere, blurred = a moon out of focus (lit side, soft terminator and aura all survive the blur) */
+    var half = MR * 1.5; bw = bh = half * 2; bx = mcx - half; by = mcy - half;
     base = mk(bw, bh);
     var bc = base.getContext('2d');
+    atmosphere(bc, half, half, MR);
+    var hn = Math.max(24, Math.round(bw / 5)), lo = mk(hn, hn), lc = lo.getContext('2d'), rr = hn / 3;
+    lc.imageSmoothingQuality = 'high';
+    lc.drawImage(texCv, hn / 2 - rr, hn / 2 - rr, rr * 2, rr * 2);
+    limbMask(lc, hn / 2, hn / 2, rr, 0.8);
+    var id = lc.getImageData(0, 0, hn, hn), dd = id.data, cnt = hn * hn;
+    var c0 = new Float32Array(cnt), c1 = new Float32Array(cnt), c2 = new Float32Array(cnt), c3 = new Float32Array(cnt);
+    for (p = 0; p < cnt; p++) { a = dd[p * 4 + 3] / 255; c0[p] = dd[p * 4] * a; c1[p] = dd[p * 4 + 1] * a; c2[p] = dd[p * 4 + 2] * a; c3[p] = a; }
+    for (k = 0; k < 3; k++) { boxBlur(c0, hn, hn, 2); boxBlur(c1, hn, hn, 2); boxBlur(c2, hn, hn, 2); boxBlur(c3, hn, hn, 2); }
+    for (p = 0; p < cnt; p++) {
+      a = c3[p]; q = p * 4;
+      if (a < 0.003) { dd[q + 3] = 0; continue; }
+      dd[q] = c0[p] / a; dd[q + 1] = c1[p] / a; dd[q + 2] = c2[p] / a; dd[q + 3] = 255 * a * 0.95;
+    }
+    lc.putImageData(id, 0, 0);
     bc.imageSmoothingQuality = 'high'; bc.drawImage(lo, 0, 0, bw, bh);
 
-    bc.lineCap = 'round'; bc.lineWidth = 1.6 * f; bc.strokeStyle = 'rgba(79,84,112,0.28)'; bc.beginPath();   // faint far photons
-    n0 = 0; tries = 0;
-    var nd = Math.round(lv.dust * f * f * 2);
-    while (n0 < nd && tries++ < nd * 40) {
-      x = (rnd() * 2 - 1) * 1.5; y = (rnd() * 2 - 1) * 1.5; r = Math.sqrt(x * x + y * y);
-      p = r < 1 ? Math.max(0, shade(x, y)) * 0.35 : 0.42 * Math.exp(-(r - 1) * 4.5);
-      if (r < 1.5 && rnd() < p) { px = half + x * MR; py = half + y * MR; bc.moveTo(px, py); bc.lineTo(px + 0.01, py); n0++; }
-    }
-    bc.stroke();
-
-    /* 2 — sharp layer: the same moon, resolved (revealed only through the lens) */
+    parts.haze = Math.round(performance.now() - t0); t0 = performance.now();
+    /* 2 — sharp layer: the sphere resolved, with its own shadow + glow (revealed only through the lens) */
     var sh = MR * 1.3; sw0 = sh0 = sh * 2; sx0 = mcx - sh; sy0 = mcy - sh; sratio = DPR;
     sharp = mk(sw0 * sratio, sh0 * sratio);
     var sc = sharp.getContext('2d');
-    sc.setTransform(sratio, 0, 0, sratio, -sx0 * sratio, -sy0 * sratio);       // draw in canvas coordinates
+    sc.setTransform(sratio, 0, 0, sratio, -sx0 * sratio, -sy0 * sratio);          // draw in canvas coordinates
     sc.imageSmoothingQuality = 'high';
-    sc.drawImage(base, bx, by, bw, bh);                                         // same aura + tone as outside the glass
+    atmosphere(sc, mcx, mcy, MR);
+    var D = Math.round(2 * MR * sratio), sp = mk(D, D), spc = sp.getContext('2d');
+    spc.imageSmoothingQuality = 'high';
+    spc.drawImage(texCv, 0, 0, D, D);
+    limbMask(spc, D / 2, D / 2, D / 2 - 0.5, 1.0);                                 // ~2px anti-aliased limb
+    sc.drawImage(sp, mcx - MR, mcy - MR, 2 * MR, 2 * MR);
+    parts.sharp = Math.round(performance.now() - t0);
+  }
 
-    sc.save(); sc.beginPath(); sc.arc(mcx, mcy, MR, 0, TAU); sc.clip();
-    var dg = sc.createRadialGradient(mcx - MR * 0.35, mcy - MR * 0.35, 0, mcx, mcy, MR * 1.25);
-    dg.addColorStop(0, 'rgb(255,253,247)'); dg.addColorStop(0.62, 'rgb(247,240,226)'); dg.addColorStop(1, 'rgb(228,219,202)');
-    sc.fillStyle = dg; sc.fillRect(mcx - MR, mcy - MR, MR * 2, MR * 2);
-    sc.globalAlpha = 0.88; sc.drawImage(base, bx, by, bw, bh); sc.globalAlpha = 1;  // the haze's tone under the dots
+  /* ── the live field ──
+     densD/densP read the baked darkness map: this is the density everything samples.
+     Photons: a stateless animation — a particle's place at time t is a pure function of (i, t), so nothing is
+     stored per frame. Each lives ~7–19 s: it fades in at a spot drawn from the density, drifts on its own
+     velocity, orbits a little, rides a shared slow flow field, twinkles, fades out, and is re-drawn elsewhere
+     (so the cloud stays a fair sample of the density forever). */
+  function densD(u, v) {
+    if (u * u + v * v >= 0.985) return -1;
+    var i = ((u + 1) * 0.5 * Gd) | 0, j = ((v + 1) * 0.5 * Gd) | 0;
+    return densG[j * Gd + i];
+  }
+  var PWL = new Float32Array(256);                                   // d^1.35, tabulated
+  for (var pw = 0; pw < 256; pw++) PWL[pw] = Math.pow(pw / 255, 1.35);
+  function densP(u, v) { var d = densD(u, v); return d < 0 ? 0 : 0.17 + PWL[(d * 255) | 0]; }
 
-    /* photons: accepted samples of the shading density (more where the moon is in shadow) */
-    var N = Math.round(lv.dots * f * f), pts = [];
-    tries = 0;
-    while (pts.length < N * 3 && tries++ < N * 18) {
-      x = rnd() * 2 - 1; y = rnd() * 2 - 1; s = shade(x, y);
-      if (s > 0 && rnd() < s * 1.2) pts.push(x, y, s);
+  var NP = 0, POOL = 1, poolX = null, poolY = null, poolC = null;
+  var pPh, pIl, pAm, pW1, pW2, pP1, pP2, pVx, pVy, pTw, pTp;
+  var ND = 0, DPOOL = 1, dpX = null, dpY = null, dPh, dIl, dVx, dVy, dTw, dTp;
+  var NW = 0, KT = 56, wX, wY, wD, wH, wN, aX, aY, bX, bY, wVx, wVy, wMv, wPhi, wTau, wSig, wSw, wSp, wSw2, wSp2, wPu1, wPu2, wPs1, wPs2;
+  var wr = null, bk = [], bn = new Int32Array(12), MAXV = 3200, glow = null;
+
+  /* a walker arrives at its target, then proposes the next one (Metropolis: accept with min(1, p'/p));
+     a rejected proposal is a pause — the dwell count grows the dot, exactly as dwell time should */
+  function walkArrive(i) {
+    var ax = bX[i], ay = bY[i], bs = i * KT, idx, nx, ny, pa, pn;
+    if (wMv[i]) { wVx[i] = ax - aX[i]; wVy[i] = ay - aY[i]; } else { wVx[i] *= 0.35; wVy[i] *= 0.35; }   // keep heading; a rejection sheds momentum
+    aX[i] = ax; aY[i] = ay;
+    if (wMv[i]) {
+      idx = wH[i]; wX[bs + idx] = ax; wY[bs + idx] = ay; wD[bs + idx] = 0;
+      wH[i] = (idx + 1) % KT; if (wN[i] < KT) wN[i]++;
+    } else {
+      idx = (wH[i] - 1 + KT) % KT; if (wD[bs + idx] < 250) wD[bs + idx]++;
     }
-    dotCount = pts.length / 3;
-    var cls = [[[], 1.4, 'rgba(79,84,112,0.50)'], [[], 1.9, 'rgba(58,64,78,0.68)'], [[], 2.5, 'rgba(35,40,54,0.82)']];
-    for (i = 0; i < pts.length; i += 3) cls[pts[i + 2] < 0.34 ? 0 : pts[i + 2] < 0.62 ? 1 : 2][0].push(mcx + pts[i] * MR, mcy + pts[i + 1] * MR);
-    sc.lineCap = 'round';
-    cls.forEach(function (c) {
-      sc.beginPath();
-      for (var j = 0; j < c[0].length; j += 2) { sc.moveTo(c[0][j], c[0][j + 1]); sc.lineTo(c[0][j] + 0.01, c[0][j + 1]); }
-      sc.lineWidth = c[1] * f; sc.strokeStyle = c[2]; sc.stroke();
-    });
+    nx = ax + wVx[i] * 0.72 + gauss(wr) * wSig[i] * 0.62; ny = ay + wVy[i] * 0.72 + gauss(wr) * wSig[i] * 0.62;
+    pa = densP(ax, ay); pn = densP(nx, ny);
+    if (pn > 0 && (pa <= 0 || wr() < pn / pa)) { bX[i] = nx; bY[i] = ny; wMv[i] = 1; }
+    else { bX[i] = ax; bY[i] = ay; wMv[i] = 0; }
+  }
 
-    /* Metropolis chains walk the same density: dwell time = bigger dots, path = the thin trail.
-       Several short chains with small steps, started apart, so a trail reads clearly wherever the lens lands */
-    var NCH = 7, per = Math.round(lv.chain / NCH * Math.min(1, f * f)), chains = [], ux, uy, us, nx, ny, ns, cv, ang, guard;
-    for (var ci = 0; ci < NCH; ci++) {
-      guard = 0;
-      do { ang = (ci / NCH) * TAU + rnd() * 0.7; r = 0.18 + rnd() * 0.62; ux = Math.cos(ang) * r; uy = Math.sin(ang) * r; } while (shade(ux, uy) < 0 && guard++ < 30);
-      us = shade(ux, uy) + 0.1; cv = [[ux, uy, 0]];
-      for (k = 0; k < per; k++) {
-        nx = ux + gauss(rnd) * 0.034; ny = uy + gauss(rnd) * 0.034; ns = shade(nx, ny);
-        if (ns >= 0 && rnd() < (ns + 0.1) / us) { ux = nx; uy = ny; us = ns + 0.1; cv.push([ux, uy, 0]); }
-        else cv[cv.length - 1][2]++;
-      }
-      chains.push(cv);
-    }
-    sc.lineJoin = 'round'; sc.lineWidth = 0.8 * f; sc.strokeStyle = 'rgba(70,84,146,0.62)';
-    chains.forEach(function (cv) {
-      sc.beginPath();
-      cv.forEach(function (v, j) { var a = mcx + v[0] * MR, b2 = mcy + v[1] * MR; if (j) sc.lineTo(a, b2); else sc.moveTo(a, b2); });
-      sc.stroke();
-    });
-    sc.fillStyle = 'rgba(48,58,108,0.70)';
-    chains.forEach(function (cv) {
-      cv.forEach(function (v) { sc.beginPath(); sc.arc(mcx + v[0] * MR, mcy + v[1] * MR, (1.1 + Math.min(2.5, v[2] * 0.45)) * f, 0, TAU); sc.fill(); });
-    });
-    sc.restore();
+  function buildLife(lv) {
+    var rnd = seeded(91), i, k, n, tries, x, y, p, d, a, life;
+    var f32 = function (m) { return new Float32Array(m); };
 
-    sc.beginPath(); n0 = 0; tries = 0;                                          // stray photons just beyond the limb
-    nd = Math.round(lv.dust * f * f);
-    while (n0 < nd && tries++ < nd * 40) {
-      x = (rnd() * 2 - 1) * 1.3; y = (rnd() * 2 - 1) * 1.3; r = Math.sqrt(x * x + y * y);
-      if (r > 1.015 && r < 1.3 && rnd() < Math.exp(-(r - 1) * 6.5)) { sc.moveTo(mcx + x * MR, mcy + y * MR); sc.lineTo(mcx + x * MR + 0.01, mcy + y * MR); n0++; }
+    NP = lv.photons; POOL = Math.round(NP * 1.7);
+    poolX = f32(POOL); poolY = f32(POOL); poolC = new Uint8Array(POOL);
+    n = 0; tries = 0;
+    while (n < POOL && tries++ < POOL * 40) {
+      x = rnd() * 2 - 1; y = rnd() * 2 - 1; p = densP(x, y);
+      if (p > 0 && rnd() * 1.08 < p) { d = densD(x, y); poolX[n] = x; poolY[n] = y; poolC[n] = d < 0.45 ? 0 : d < 0.75 ? 1 : 2; n++; }
     }
-    sc.lineWidth = 1.5 * f; sc.strokeStyle = 'rgba(79,84,112,0.5)'; sc.stroke();
-    sc.beginPath(); sc.arc(mcx, mcy, MR, 0, TAU); sc.lineWidth = 0.9; sc.strokeStyle = 'rgba(58,64,78,0.18)'; sc.stroke();   // crisp limb
+    POOL = Math.max(1, n);
+    pPh = f32(NP); pIl = f32(NP); pAm = f32(NP); pW1 = f32(NP); pW2 = f32(NP); pP1 = f32(NP); pP2 = f32(NP);
+    pVx = f32(NP); pVy = f32(NP); pTw = f32(NP); pTp = f32(NP);
+    for (i = 0; i < NP; i++) {
+      life = 7 + 12 * rnd(); pIl[i] = 1 / life; pPh[i] = rnd() * life;
+      pAm[i] = 0.008 + 0.020 * rnd(); pW1[i] = 0.5 + 1.2 * rnd(); pW2[i] = 0.8 + 1.6 * rnd(); pP1[i] = rnd() * TAU; pP2[i] = rnd() * TAU;
+      a = rnd() * TAU; p = 0.003 + 0.006 * rnd(); pVx[i] = Math.cos(a) * p; pVy[i] = Math.sin(a) * p;
+      pTw[i] = 0.6 + 1.6 * rnd(); pTp[i] = rnd() * TAU;
+    }
+
+    /* far photons: sparse, faint, drifting slowly across the whole hero (px relative to the moon's centre) */
+    ND = lv.dust; DPOOL = ND * 2; dpX = f32(DPOOL); dpY = f32(DPOOL);
+    n = 0; tries = 0;
+    while (n < DPOOL && tries++ < DPOOL * 40) {
+      if (rnd() < 0.55) { a = rnd() * TAU; d = MR * (0.9 + 0.3 * -Math.log(1 - rnd() * 0.97)); x = Math.cos(a) * d; y = Math.sin(a) * d; }
+      else { x = (rnd() - 0.5) * W; y = (rnd() - 0.5) * H; }
+      if (Math.abs(x) < W * 0.5 && Math.abs(y) < H * 0.5) { dpX[n] = x; dpY[n] = y; n++; }
+    }
+    DPOOL = Math.max(1, n);
+    dPh = f32(ND); dIl = f32(ND); dVx = f32(ND); dVy = f32(ND); dTw = f32(ND); dTp = f32(ND);
+    for (i = 0; i < ND; i++) {
+      life = 12 + 16 * rnd(); dIl[i] = 1 / life; dPh[i] = rnd() * life;
+      a = rnd() * TAU; p = 2 + 5 * rnd(); dVx[i] = Math.cos(a) * p; dVy[i] = Math.sin(a) * p;
+      dTw[i] = 0.4 + 1.2 * rnd(); dTp[i] = rnd() * TAU;
+    }
+
+    /* Metropolis walkers: each keeps its last KT vertices (a ring) and an eased head between two states */
+    wr = seeded(777); NW = lv.walkers;
+    wX = f32(NW * KT); wY = f32(NW * KT); wD = new Uint8Array(NW * KT); wH = new Int16Array(NW); wN = new Int16Array(NW);
+    aX = f32(NW); aY = f32(NW); bX = f32(NW); bY = f32(NW); wVx = f32(NW); wVy = f32(NW); wMv = new Uint8Array(NW);
+    wPhi = f32(NW); wTau = f32(NW); wSig = f32(NW); wSw = f32(NW); wSp = f32(NW); wSw2 = f32(NW); wSp2 = f32(NW);
+    wPu1 = f32(NW); wPu2 = f32(NW); wPs1 = f32(NW); wPs2 = f32(NW);
+    for (i = 0; i < NW; i++) {
+      tries = 0;
+      do { x = rnd() * 2 - 1; y = rnd() * 2 - 1; p = densP(x, y); } while (!(p > 0 && rnd() * 1.08 < p) && tries++ < 400);
+      if (!(p > 0)) { x = 0.1; y = 0.1; }
+      aX[i] = bX[i] = x; aY[i] = bY[i] = y; wMv[i] = 1;
+      wPhi[i] = rnd(); wTau[i] = 0.09 + 0.08 * rnd(); wSig[i] = 0.022 + 0.018 * rnd();
+      wSw[i] = 0.25 + 0.35 * rnd(); wSp[i] = rnd() * TAU; wSw2[i] = 0.7 + 0.8 * rnd(); wSp2[i] = rnd() * TAU;
+      wPu1[i] = rnd(); wPu2[i] = rnd(); wPs1[i] = 0.10 + 0.14 * rnd(); wPs2[i] = 0.07 + 0.12 * rnd();
+      for (k = 0; k < KT * 3; k++) walkArrive(i);                                 // burn-in: start with full, settled trails
+    }
+
+    for (i = 0; i < 12; i++) bk[i] = f32(MAXV * 2);
+
+    glow = mk(48, 48);                                                             // soft moving highlight sprite
+    var gc = glow.getContext('2d'), gg = gc.createRadialGradient(24, 24, 0, 24, 24, 24);
+    gg.addColorStop(0, 'rgba(255,255,255,1)'); gg.addColorStop(0.18, 'rgba(236,240,255,0.95)');
+    gg.addColorStop(0.42, 'rgba(150,168,240,0.55)'); gg.addColorStop(0.75, 'rgba(100,120,220,0.16)'); gg.addColorStop(1, 'rgba(100,120,220,0)');
+    gc.fillStyle = gg; gc.fillRect(0, 0, 48, 48);
   }
 
   /* ── interaction state ── */
@@ -217,6 +371,7 @@
   var follow = 0, camX = 0, camY = 0;
   var lens = { x: 0, y: 0, vx: 0, vy: 0, init: false, pulse: 0, pv: 0, ang: -2.2 };
   var ripples = [];
+  var MOX = 0, MOY = 0, OX = 0, OY = 0, DUX = 0, DUY = 0, cleaned = false, buildMs = 0;
 
   /* ── liquid-glass lens ── */
   var MORPH = [[0.045, 2, 0.19, 0.0], [0.025, 3, 0.13, 1.7], [0.012, 5, 0.09, 3.1]];
@@ -282,6 +437,15 @@
              str: clamp(sp * 0.00055, 0, 0.26), ang: lens.ang };
   }
 
+  /* depth: the moon floats (slow bob), drifts against the cursor, and the far specks drift the other way —
+     the glass sits nearest, so what you see through it shifts a little more */
+  function depthOffsets(t) {
+    MOX = (Math.sin(t * 0.19) * 2.6 + Math.sin(t * 0.11 + 1.3) * 1.6) * FS - camX * 5;
+    MOY = (Math.sin(t * 0.16 + 0.8) * 3.6 + Math.sin(t * 0.09) * 1.8) * FS - camY * 3.5;
+    OX = MOX - camX * 4; OY = MOY - camY * 3;
+    DUX = -camX * 9 + MOX * 0.5; DUY = -camY * 6 + MOY * 0.5;
+  }
+
   /* a soft contact shadow under the glass */
   function lensShadow(L) {
     if (L.sc < 0.01) return;
@@ -296,13 +460,141 @@
 
   /* the resolved moon, magnified a touch and shifted a touch (parallax) as seen through the glass */
   function blitSharp(L) {
-    var a = L.rx * L.sc * 1.55, b = L.ry * L.sc * 1.55, ox = camX * -7, oy = camY * -5;
-    var qx = L.x - a / MAG - ox, qy = L.y - b / MAG - oy, qw = 2 * a / MAG, qh = 2 * b / MAG;
+    var a = L.rx * L.sc * 1.55, b = L.ry * L.sc * 1.55;
+    var qx = L.x - a / MAG - OX, qy = L.y - b / MAG - OY, qw = 2 * a / MAG, qh = 2 * b / MAG;
     var x0 = Math.max(qx, sx0), y0 = Math.max(qy, sy0), x1 = Math.min(qx + qw, sx0 + sw0), y1 = Math.min(qy + qh, sy0 + sh0);
     if (x1 <= x0 || y1 <= y0) return;
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(sharp, (x0 - sx0) * sratio, (y0 - sy0) * sratio, (x1 - x0) * sratio, (y1 - y0) * sratio,
-                  L.x + (x0 + ox - L.x) * MAG, L.y + (y0 + oy - L.y) * MAG, (x1 - x0) * MAG, (y1 - y0) * MAG);
+                  L.x + (x0 + OX - L.x) * MAG, L.y + (y0 + OY - L.y) * MAG, (x1 - x0) * MAG, (y1 - y0) * MAG);
+  }
+
+  /* ── the live field, drawn through the lens ── */
+  var SZ = [1.35, 1.85, 2.4], AL = [0.50, 0.66, 0.76], PCOL = ['79,84,112', '58,64,78', '35,40,54'];
+  var WB = 6, BSTR = [], BFILL = [], i0;
+  for (i0 = 0; i0 < WB; i0++) {
+    var ba = 0.05 + 0.52 * Math.pow((i0 + 1) / WB, 1.3);
+    BSTR.push('rgba(62,76,150,' + ba.toFixed(3) + ')'); BFILL.push('rgba(48,58,108,' + Math.min(0.9, ba * 1.15).toFixed(3) + ')');
+  }
+  var sxA = new Float32Array(KT + 2), syA = new Float32Array(KT + 2), dwA = new Uint8Array(KT + 2);
+
+  function updateWalkers(dt, t) {
+    for (var i = 0; i < NW; i++) {
+      var spd = 0.78 + 0.22 * Math.sin(t * wSw[i] + wSp[i]) + 0.10 * Math.sin(t * wSw2[i] + wSp2[i]);   // pace breathes
+      wPhi[i] += dt * spd / wTau[i];
+      var guard = 0;
+      while (wPhi[i] >= 1 && guard++ < 4) { wPhi[i] -= 1; walkArrive(i); }
+    }
+  }
+
+  function drawPhotons(L, t) {
+    var SCm = MR * MAG, bxm = L.x + (mcx + OX - L.x) * MAG, bym = L.y + (mcy + OY - L.y) * MAG;
+    var lux = (L.x - OX - mcx) / MR, luy = (L.y - OY - mcy) / MR;
+    var Ru = Math.max(L.rx, L.ry) * L.sc * 1.12 / MAG / MR + 0.16;
+    var i, k, c, b, n, x, gen, env, h, hx, hy, a0, A, dr, px, py, idx, il, arr;
+    for (i = 0; i < 12; i++) bn[i] = 0;
+    for (i = 0; i < NP; i++) {
+      il = pIl[i]; x = (t + pPh[i]) * il; gen = x | 0; env = x - gen;
+      h = Math.imul(i + 1, 0x9E3779B1) ^ Math.imul(gen + 0x7F4A7C15, 0x85EBCA6B);
+      h ^= h >>> 15; h = Math.imul(h, 0x2C1B3C6D); h ^= h >>> 12;
+      idx = (h >>> 0) % POOL; hx = poolX[idx]; hy = poolY[idx];
+      if (hx - lux > Ru || lux - hx > Ru || hy - luy > Ru || luy - hy > Ru) continue;      // only what the glass can see
+      a0 = Math.sin(PI * env);
+      A = a0 * Math.sqrt(a0) * (0.72 + 0.28 * Math.sin(t * pTw[i] + pTp[i]));
+      if (A < 0.07) continue;
+      dr = (env - 0.5) / il;
+      px = hx + pVx[i] * dr + pAm[i] * Math.sin(pW1[i] * t + pP1[i]) + 0.016 * Math.sin(3.1 * hy + 0.33 * t + 1.3) + 0.010 * Math.sin(5.3 * hx - 0.27 * t);
+      py = hy + pVy[i] * dr + pAm[i] * Math.cos(pW2[i] * t + pP2[i]) + 0.016 * Math.sin(2.7 * hx + 0.29 * t) + 0.010 * Math.sin(4.7 * hy + 0.36 * t + 2);
+      k = poolC[idx] * 4 + (A > 0.8 ? 3 : A > 0.55 ? 2 : A > 0.3 ? 1 : 0);
+      n = bn[k];
+      if (n < MAXV) { arr = bk[k]; arr[n * 2] = bxm + px * SCm; arr[n * 2 + 1] = bym + py * SCm; bn[k] = n + 1; }
+    }
+    ctx.lineCap = 'round';
+    for (c = 0; c < 3; c++) {
+      for (b = 0; b < 4; b++) {
+        k = c * 4 + b; n = bn[k]; if (!n) continue;
+        arr = bk[k]; ctx.beginPath();
+        for (i = 0; i < n; i++) { ctx.moveTo(arr[i * 2], arr[i * 2 + 1]); ctx.lineTo(arr[i * 2] + 0.01, arr[i * 2 + 1]); }
+        ctx.lineWidth = SZ[c] * FS * MAG * (0.80 + 0.07 * b);
+        ctx.strokeStyle = 'rgba(' + PCOL[c] + ',' + (AL[c] * (b + 1) / 4).toFixed(3) + ')';
+        ctx.stroke();
+      }
+    }
+  }
+
+  function drawWalkers(L, t, ca) {
+    var SCm = MR * MAG, bxm = L.x + (mcx + OX - L.x) * MAG, bym = L.y + (mcy + OY - L.y) * MAG;
+    var lux = (L.x - OX - mcx) / MR, luy = (L.y - OY - mcy) / MR;
+    var Ru = Math.max(L.rx, L.ry) * L.sc * 1.12 / MAG / MR + 0.34;
+    var i, k, b, m, n, st, bs, idx, seg, k0, k1, he, hxu, hyu, p, u, pos, fr, qx, qy, ge, r, ew;
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    for (i = 0; i < NW; i++) {
+      he = wMv[i] ? (0.45 * wPhi[i] + 0.55 * wPhi[i] * wPhi[i] * (3 - 2 * wPhi[i])) : 0;      // eased head: accelerates out of a vertex, settles into the next
+      hxu = aX[i] + (bX[i] - aX[i]) * he; hyu = aY[i] + (bY[i] - aY[i]) * he;
+      if (hxu - lux > Ru || lux - hxu > Ru || hyu - luy > Ru || luy - hyu > Ru) continue;
+      n = wN[i]; st = (wH[i] - n + KT) % KT; bs = i * KT;
+      for (k = 0; k < n; k++) { idx = bs + (st + k) % KT; sxA[k] = bxm + wX[idx] * SCm; syA[k] = bym + wY[idx] * SCm; dwA[k] = wD[idx]; }
+      sxA[n] = bxm + hxu * SCm; syA[n] = bym + hyu * SCm; dwA[n] = 0;
+      m = n + 1; seg = m - 1;
+      if (seg < 2) continue;
+
+      for (b = 0; b < WB; b++) {                                                                   // the trail, fading with age, as a smooth curve
+        k0 = Math.floor(b * seg / WB); k1 = Math.floor((b + 1) * seg / WB); if (k1 <= k0) continue;
+        ctx.beginPath(); ctx.moveTo(sxA[k0], syA[k0]);
+        for (k = k0 + 1; k < k1; k++) ctx.quadraticCurveTo(sxA[k], syA[k], (sxA[k] + sxA[k + 1]) * 0.5, (syA[k] + syA[k + 1]) * 0.5);
+        ctx.lineTo(sxA[k1], syA[k1]);
+        ctx.lineWidth = (0.55 + 0.55 * (b + 1) / WB) * FS * MAG; ctx.strokeStyle = BSTR[b]; ctx.stroke();
+        ctx.beginPath();                                                                           // vertex dots: bigger where the chain dwelt
+        for (k = k0; k <= k1; k++) {
+          r = (0.95 + 0.5 * Math.min(3, dwA[k])) * FS * MAG * (0.55 + 0.45 * (b + 1) / WB);
+          ctx.moveTo(sxA[k] + r, syA[k]); ctx.arc(sxA[k], syA[k], r, 0, TAU);
+        }
+        ctx.fillStyle = BFILL[b]; ctx.fill();
+      }
+
+      for (p = 0; p < 2; p++) {                                                                    // pulses travelling tail → head along the trajectory
+        u = (p ? wPu2[i] + t * wPs2[i] : wPu1[i] + t * wPs1[i]); u -= Math.floor(u);
+        pos = u * seg; k = Math.floor(pos); fr = pos - k; if (k >= seg) { k = seg - 1; fr = 1; }
+        qx = sxA[k] + (sxA[k + 1] - sxA[k]) * fr; qy = syA[k] + (syA[k + 1] - syA[k]) * fr;
+        ew = Math.sin(PI * u);
+        ctx.globalAlpha = ca * ew * 0.9; r = (9 + 5 * ew) * FS * MAG;
+        ctx.drawImage(glow, qx - r, qy - r, r * 2, r * 2);
+      }
+      ctx.globalAlpha = ca * 0.9; r = 11.5 * FS * MAG;                                              // the walker itself: a bright head
+      ctx.drawImage(glow, sxA[n] - r, syA[n] - r, r * 2, r * 2);
+      ctx.globalAlpha = ca; ctx.fillStyle = 'rgba(46,58,128,0.92)';
+      ctx.beginPath(); ctx.arc(sxA[n], syA[n], 1.7 * FS * MAG, 0, TAU); ctx.fill();
+    }
+    ctx.globalAlpha = ca;
+  }
+
+  /* far photons: drawn across the whole hero (not magnified), a few faint drifting specks */
+  function drawDust(t, a) {
+    if (a <= 0.01) return;
+    var i, x, gen, env, h, idx, a0, A, dr, px, py, k, n, arr, il, b;
+    for (i = 0; i < 3; i++) bn[i] = 0;
+    for (i = 0; i < ND; i++) {
+      il = dIl[i]; x = (t + dPh[i]) * il; gen = x | 0; env = x - gen;
+      h = Math.imul(i + 7, 0x85EBCA6B) ^ Math.imul(gen + 0x1B873593, 0x9E3779B1);
+      h ^= h >>> 15; h = Math.imul(h, 0x2C1B3C6D); h ^= h >>> 12;
+      idx = (h >>> 0) % DPOOL;
+      a0 = Math.sin(PI * env);
+      A = Math.pow(a0, 1.3) * (0.7 + 0.3 * Math.sin(t * dTw[i] + dTp[i]));
+      if (A < 0.08) continue;
+      dr = (env - 0.5) / il;
+      px = mcx + dpX[idx] + dVx[i] * dr + 3 * Math.sin(t * 0.37 + dTp[i]) + 8 * Math.sin(dpY[idx] * 0.011 + t * 0.21) + DUX;
+      py = mcy + dpY[idx] + dVy[i] * dr + 3 * Math.cos(t * 0.31 + dTp[i]) + 8 * Math.sin(dpX[idx] * 0.011 - t * 0.19 + 1.7) + DUY;
+      k = A > 0.66 ? 2 : A > 0.33 ? 1 : 0; n = bn[k];
+      if (n < MAXV) { arr = bk[k]; arr[n * 2] = px; arr[n * 2 + 1] = py; bn[k] = n + 1; }
+    }
+    ctx.lineCap = 'round'; ctx.lineWidth = 1.5 * FS;
+    for (k = 0; k < 3; k++) {
+      n = bn[k]; if (!n) continue;
+      arr = bk[k]; ctx.beginPath();
+      for (i = 0; i < n; i++) { ctx.moveTo(arr[i * 2], arr[i * 2 + 1]); ctx.lineTo(arr[i * 2] + 0.01, arr[i * 2 + 1]); }
+      ctx.strokeStyle = 'rgba(79,84,112,' + (0.16 + 0.15 * k).toFixed(3) * a + ')';
+      ctx.stroke();
+    }
   }
 
   /* the glass itself */
@@ -318,10 +610,12 @@
     c.fillStyle = bg; c.fill();
     c.restore();
 
-    c.save();                                                      // the resolved moon, clipped to the glass
+    var ca = easeOut((el - 1.1) / 0.9);
+    c.save();                                                      // the resolved moon + the live field, clipped to the glass
     lensPath(c, x, y, rx, ry, 0.985, t, L.str, L.ang); c.clip();
-    c.globalAlpha = easeOut((el - 1.1) / 0.9);
+    c.globalAlpha = ca;
     blitSharp(L);
+    if (ca > 0.01) { drawPhotons(L, t); drawWalkers(L, t, ca); }
     c.restore();
 
     c.save();                                                      // thickness: soft frost at the edge
@@ -366,16 +660,29 @@
     c.restore();
   }
 
-  /* ── the haze moon (drawn from one prebuilt layer) + click rings ── */
-  function drawMoon(el) {
+  /* ── the haze moon (one prebuilt layer, floating) + click rings ──
+     Inside the glass the haze is erased in proportion to how far the resolved moon has faded in,
+     so the lens shows the sharp sphere instead of sharp-on-blurred. */
+  function drawMoon(el, L, t) {
     var a = easeOut(el / 1.9), sc = 0.955 + 0.045 * easeOut(el / 2.6);
     if (a <= 0.001) return;
     ctx.save();
     ctx.globalAlpha = a;
-    ctx.translate(mcx, mcy); ctx.scale(sc, sc); ctx.translate(-mcx, -mcy);
+    ctx.translate(mcx + MOX, mcy + MOY); ctx.scale(sc, sc); ctx.translate(-mcx, -mcy);
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(base, bx, by, bw, bh);
     ctx.restore();
+
+    var ca = easeOut((el - 1.1) / 0.9);
+    if (L.sc > 0.01 && ca > 0.01) {
+      ctx.save();
+      lensPath(ctx, L.x, L.y, L.rx * L.sc, L.ry * L.sc, 0.985, t, L.str, L.ang); ctx.clip();
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.globalAlpha = a * ca;
+      ctx.translate(mcx + MOX, mcy + MOY); ctx.scale(sc, sc); ctx.translate(-mcx, -mcy);
+      ctx.drawImage(base, bx, by, bw, bh);
+      ctx.restore();
+    }
   }
 
   function drawRipples(t) {
@@ -395,20 +702,26 @@
     ctx.clearRect(0, 0, W, H);
     if (el < 0) return;
     updateLens(dt, simT, el);
+    updateWalkers(dt, simT);
+    depthOffsets(simT);
     var L = lensGeom(el);
-    drawMoon(el);
+    drawMoon(el, L, simT);
+    drawDust(simT, easeOut((el - 0.5) / 1.8));
     drawRipples(simT);
     lensShadow(L);
     lensBody(simT, L, el);
   }
 
   function frame(ts) {
+    raf = 0;
+    if (cleaned) return;
     if (!document.body.contains(canvas)) { cleanup(); return; }
+    if (!vis) return;                                    // scrolled out of view: stop; the observer restarts the loop
     var raw = lastTs ? ts - lastTs : 16;
     var dt = lastTs ? Math.min(0.033, raw / 1000) : 0.016;
     lastTs = ts;
     /* real frame interval (includes raster cost): step the quality down if this machine can't keep up */
-    if (!paused && started && !reduced && quality < 2 && raw < 120) {
+    if (!paused && started && !reduced && !pinned && quality < 2 && raw < 120) {
       ftSum += raw;
       if (++ftN === 75) {
         if (ftSum / ftN > 27) { quality++; layout(); }
@@ -449,14 +762,16 @@
   function staticFrame() { for (var i = 0; i < 3; i++) draw(0.02, 30); }
 
   function cleanup() {
+    cleaned = true;
     cancelAnimationFrame(raf); clearTimeout(resizeTimer);
+    if (io) { io.disconnect(); io = null; }
     window.removeEventListener('resize', onResize);
     window.removeEventListener('pointermove', onMove);
     window.removeEventListener('pointerdown', onDown);
     window.removeEventListener('pointerup', onUp);
     document.documentElement.removeEventListener('pointerleave', onLeave);
     document.removeEventListener('visibilitychange', onVis);
-    base = sharp = null;
+    base = sharp = texCv = densG = glow = null;
     if (window.__vrHomeTerrainStop === cleanup) window.__vrHomeTerrainStop = null;
   }
 
@@ -468,10 +783,25 @@
   document.documentElement.addEventListener('pointerleave', onLeave);
   document.addEventListener('visibilitychange', onVis);
 
+  var t0b = performance.now();
   layout();
+  buildMs = performance.now() - t0b;
   if (reduced) { started = true; tStart = -30; staticFrame(); }
-  else raf = requestAnimationFrame(frame);
+  else {
+    raf = requestAnimationFrame(frame);
+    if ('IntersectionObserver' in window) {                // no work at all while the hero is off-screen
+      io = new IntersectionObserver(function (es) {
+        vis = es[es.length - 1].isIntersecting;
+        if (vis && !raf && !cleaned) { lastTs = 0; raf = requestAnimationFrame(frame); }
+      });
+      io.observe(canvas);
+    }
+  }
 
   /* test hook (no effect on the page): lets tooling read the current state */
-  window.__vrHeroDebug = function () { return { quality: quality, dots: dotCount, MR: MR, started: started, simT: simT, ripples: ripples.length }; };
+  window.__vrHeroDebug = function () {
+    var he = wMv[0] ? wPhi[0] : 0;
+    return { quality: quality, photons: NP, walkers: NW, MR: MR, started: started, simT: simT, ripples: ripples.length, buildMs: Math.round(buildMs), parts: parts,
+             lens: [Math.round(lens.x), Math.round(lens.y)], w0: [aX[0] + (bX[0] - aX[0]) * he, aY[0] + (bY[0] - aY[0]) * he], w0n: wN[0], vis: vis };
+  };
 })();
