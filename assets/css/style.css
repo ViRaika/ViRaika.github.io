@@ -1,57 +1,61 @@
 /* ============================================
-   ROOT VARIABLES — "Moon haze" palette
-   Five anchor stops (ink → slate → steel → haze → moon), with paper
-   tints and text shades derived from them. Every colour on the site
-   reads from here, so a re-theme is a one-block change.
+   ROOT VARIABLES — "Midnight & Champagne" palette
+   One cool family (midnight ink → deep slate → steel-teal) set against one warm family
+   (pearl → champagne → antique gold). Cool carries depth and shadow, warm carries light and
+   every highlight; nothing else is introduced. Every colour on the site reads from here
+   (the hero canvas mirrors these values in home-animation.js), so a re-theme is one block.
    ============================================ */
 :root {
   /* anchors */
-  --ink:      #232836;
-  --slate:    #3A404E;
-  --steel:    #747883;
-  --haze:     #A19D98;
-  --moon:     #E2D8C7;
+  --ink:      #151D2E;   /* midnight */
+  --slate:    #2A3549;   /* deep slate */
+  --steel:    #66768D;   /* steel-teal */
+  --haze:     #A79F93;   /* warm haze */
+  --moon:     #E4D5B6;   /* champagne */
 
-  /* surfaces — hazy moon-paper */
-  --bg:       #EDE8DE;
-  --surface:  #E3DDD0;
-  --card:     #F8F5EF;
-  --border:   #D2CCBF;
-  --border-hover: #B6B1A7;
+  /* surfaces — pearl paper, a touch warmer */
+  --bg:       #EDE6D9;
+  --surface:  #E2DACB;
+  --card:     #F8F4EC;
+  --border:   #D0C7B5;
+  --border-hover: #B1A998;
 
   /* text */
-  --text:     #232836;   /* ink   · 12:1 on bg */
-  --muted:    #545966;   /* slate→steel · 5.7:1 */
-  --faint:    #565B68;   /* deep steel  · AA over the aurora */
+  --text:     #151D2E;   /* midnight · 14:1 on bg */
+  --muted:    #435069;   /* deep steel · 7:1 */
+  --faint:    #4A576E;   /* deep steel · AA over the aurora */
 
   /* accents */
-  --accent:        #3A404E;   /* slate — links, active nav, primary button */
-  --accent-strong: #232836;   /* ink   — hover */
-  --accent2:       #48516A;   /* dusk steel — eyebrows, tags (AA over the aurora) */
-  --accent-soft:   #CFC6B4;   /* moon, deepened — quotes, fallbacks */
-  --bronze:        #736245;   /* warm counterpoint (moon hue, darkened) */
-  --on-accent:     #F6F1E7;   /* moon glow — text on dark fills */
+  --accent:        #2A3549;   /* deep slate — links, active nav, primary button */
+  --accent-strong: #151D2E;   /* midnight — hover */
+  --accent2:       #3B546E;   /* steel-teal — eyebrows, tags (AA over the aurora) */
+  --accent-soft:   #D4BF92;   /* champagne gold — quotes, fallbacks */
+  --bronze:        #7E622C;   /* antique gold, darkened for text */
+  --on-accent:     #F7F0E2;   /* pearl — text on dark fills */
 
   /* rgb triplets for translucent tints */
-  --bg-rgb:          237, 232, 222;
-  --ink-rgb:         35, 40, 54;
-  --accent-rgb:      58, 64, 78;
-  --accent2-rgb:     85, 94, 115;
-  --accent-soft-rgb: 207, 198, 180;
-  --steel-rgb:       116, 120, 131;
-  --haze-rgb:        161, 157, 152;
-  --bronze-rgb:      115, 98, 69;
-  --glow-rgb:        246, 241, 231;
-  --card-rgb:        248, 245, 239;
+  --bg-rgb:          237, 230, 217;
+  --ink-rgb:         21, 29, 46;
+  --accent-rgb:      42, 53, 73;
+  --accent2-rgb:     59, 84, 110;
+  --accent-soft-rgb: 212, 191, 146;
+  --steel-rgb:       102, 118, 141;
+  --haze-rgb:        167, 159, 147;
+  --bronze-rgb:      126, 98, 44;
+  --glow-rgb:        247, 240, 226;
+  --card-rgb:        248, 244, 236;
 
   --grain-opacity: 0.08;   /* film-grain strength — set to 0 to switch off */
 
-  /* extended atmosphere — same hue family as the anchors (cool 222° / warm 38°) */
-  --dusk-rgb:      118, 134, 170;   /* dusk blue   */
-  --lilac-rgb:     183, 174, 201;   /* lilac mist  */
-  --champagne-rgb: 240, 223, 192;   /* champagne   */
-  --pearl-rgb:     253, 250, 243;   /* pearl       */
-  --blush-rgb:     227, 198, 184;   /* blush dust  */
+  /* extended atmosphere — cool 214° (midnight, steel-teal) and warm 38° (pearl, champagne, gold, rose) */
+  --dusk-rgb:      62, 80, 110;     /* deep slate-navy — depth, shadow   */
+  --midnight-rgb:  20, 28, 46;      /* midnight — corners, deep space    */
+  --teal-rgb:      84, 122, 140;    /* steel-teal — cool counterpoint    */
+  --champagne-rgb: 240, 223, 192;   /* champagne                         */
+  --pearl-rgb:     253, 250, 243;   /* pearl                             */
+  --gold-rgb:      222, 182, 114;   /* luminous gold — the one highlight */
+  --rose-rgb:      216, 174, 146;   /* rose-gold warmth                  */
+  --blush-rgb:     226, 184, 156;   /* blush dust                        */
 
   /* motion language */
   --ease:        cubic-bezier(0.22, 1, 0.36, 1);     /* long, silky settle */
@@ -103,7 +107,7 @@ body {
   position: absolute;
   inset: 0;
   background:
-    linear-gradient(180deg, #E5E3DE 0%, #EEE9DF 34%, #ECE5D9 68%, #DFDCD6 100%);
+    linear-gradient(180deg, #E3E2DF 0%, #EEE7DA 32%, #EBE0CE 66%, #D3CEC8 100%);
 }
 
 .vr-amb-shift {
@@ -125,27 +129,27 @@ body.is-inner .vr-amb-shift { transform: translate3d(-7vw, 5vh, 0) scale(1.06); 
 }
 .vr-orb.o1 { /* dusk blue, upper left */
   width: 82vmax; height: 82vmax; left: -30vmax; top: -34vmax;
-  background: radial-gradient(closest-side, rgba(var(--dusk-rgb), 0.42), rgba(var(--dusk-rgb), 0.16) 55%, rgba(var(--dusk-rgb), 0));
+  background: radial-gradient(closest-side, rgba(var(--dusk-rgb), 0.38), rgba(var(--dusk-rgb), 0.13) 55%, rgba(var(--dusk-rgb), 0));
   animation-name: orbA; animation-duration: 41s;
 }
 .vr-orb.o2 { /* champagne glow, behind the hero visual */
   width: 74vmax; height: 74vmax; right: -24vmax; top: -6vmax;
-  background: radial-gradient(closest-side, rgba(var(--pearl-rgb), 0.95), rgba(var(--champagne-rgb), 0.55) 48%, rgba(var(--champagne-rgb), 0));
+  background: radial-gradient(closest-side, rgba(var(--pearl-rgb), 0.92), rgba(var(--gold-rgb), 0.34) 40%, rgba(var(--champagne-rgb), 0.22) 66%, rgba(var(--champagne-rgb), 0));
   animation-name: orbB; animation-duration: 53s;
 }
-.vr-orb.o3 { /* lilac mist, lower left */
+.vr-orb.o3 { /* rose-gold warmth, lower left */
   width: 68vmax; height: 68vmax; left: -22vmax; bottom: -34vmax;
-  background: radial-gradient(closest-side, rgba(var(--lilac-rgb), 0.40), rgba(var(--lilac-rgb), 0.14) 55%, rgba(var(--lilac-rgb), 0));
+  background: radial-gradient(closest-side, rgba(var(--rose-rgb), 0.36), rgba(var(--rose-rgb), 0.12) 55%, rgba(var(--rose-rgb), 0));
   animation-name: orbC; animation-duration: 67s;
 }
-.vr-orb.o4 { /* slate depth, lower right */
+.vr-orb.o4 { /* midnight depth, lower right */
   width: 86vmax; height: 86vmax; right: -34vmax; bottom: -48vmax;
-  background: radial-gradient(closest-side, rgba(var(--accent-rgb), 0.30), rgba(var(--accent-rgb), 0.10) 55%, rgba(var(--accent-rgb), 0));
+  background: radial-gradient(closest-side, rgba(var(--midnight-rgb), 0.36), rgba(var(--dusk-rgb), 0.12) 55%, rgba(var(--dusk-rgb), 0));
   animation-name: orbD; animation-duration: 47s;
 }
 .vr-orb.o5 { /* blush warmth, centre low */
   width: 52vmax; height: 52vmax; left: 28vw; bottom: -22vmax;
-  background: radial-gradient(closest-side, rgba(var(--blush-rgb), 0.40), rgba(var(--blush-rgb), 0));
+  background: radial-gradient(closest-side, rgba(var(--blush-rgb), 0.42), rgba(var(--gold-rgb), 0.10) 60%, rgba(var(--blush-rgb), 0));
   animation-name: orbE; animation-duration: 59s;
 }
 
@@ -182,7 +186,7 @@ body.is-inner .vr-amb-shift { transform: translate3d(-7vw, 5vh, 0) scale(1.06); 
   inset: 0;
   background:
     radial-gradient(75% 30% at 56% -4%, rgba(var(--pearl-rgb), 0.55), rgba(var(--pearl-rgb), 0) 100%),
-    radial-gradient(130% 95% at 50% 42%, rgba(var(--ink-rgb), 0) 55%, rgba(var(--ink-rgb), 0.10) 100%);
+    radial-gradient(120% 90% at 58% 46%, rgba(var(--midnight-rgb), 0) 50%, rgba(var(--midnight-rgb), 0.10) 76%, rgba(var(--midnight-rgb), 0.24) 100%);
 }
 
 /* soft arrival on first load */
@@ -202,7 +206,7 @@ body::after {
 }
 
 ::selection {
-  background: rgba(var(--accent-rgb), 0.18);
+  background: rgba(var(--gold-rgb), 0.34);
   color: var(--text);
 }
 
@@ -407,8 +411,8 @@ html.vr-js nav { animation: navIn 1.2s var(--ease-out) 0.05s both; }
   width: 0;
   height: 3px;
   border-radius: 999px;
-  background: linear-gradient(90deg, rgba(var(--accent-rgb), 0.62), rgba(var(--accent-soft-rgb), 0.92));
-  box-shadow: 0 6px 16px rgba(var(--accent-rgb), 0.22);
+  background: linear-gradient(90deg, rgba(var(--accent-rgb), 0.78), rgba(var(--gold-rgb), 0.95));
+  box-shadow: 0 6px 16px rgba(var(--gold-rgb), 0.34);
   opacity: 0;
   pointer-events: none;
   transition:
@@ -1200,7 +1204,7 @@ main {
   transform-origin: 0 100%;
 }
 .vr-title .vr-surname {
-  color: #646977;           /* steel, deepened for display-size contrast over the aurora */
+  color: #52607A;           /* steel-teal, deepened for display-size contrast over the aurora */
   font-style: italic;
   font-weight: 400;
 }
@@ -1215,10 +1219,10 @@ main {
     background-position: 100% 0;
   }
   .vr-title .vr-word:not(.vr-surname) {
-    background-image: linear-gradient(100deg, var(--ink) 0%, var(--ink) 41%, #55658A 50%, var(--ink) 59%, var(--ink) 100%);
+    background-image: linear-gradient(100deg, var(--ink) 0%, var(--ink) 41%, #8A6B3A 50%, var(--ink) 59%, var(--ink) 100%);
   }
   .vr-title .vr-surname {
-    background-image: linear-gradient(100deg, #646977 0%, #646977 41%, #B4C0DC 50%, #646977 59%, #646977 100%);
+    background-image: linear-gradient(100deg, #52607A 0%, #52607A 41%, #D9BF8C 50%, #52607A 59%, #52607A 100%);
   }
 }
 @keyframes vrSheen {
@@ -1886,7 +1890,7 @@ html.vr-js .contact-info {
   border-radius: 50%;
   pointer-events: none;
   transform: scale(0);
-  background: radial-gradient(circle, rgba(var(--accent-rgb), 0.22) 0%, rgba(var(--accent-rgb), 0.10) 45%, rgba(var(--accent-rgb), 0) 70%);
+  background: radial-gradient(circle, rgba(var(--gold-rgb), 0.34) 0%, rgba(var(--gold-rgb), 0.14) 45%, rgba(var(--gold-rgb), 0) 70%);
   animation: vrRipple 0.85s var(--ease) forwards;
 }
 @keyframes vrRipple {

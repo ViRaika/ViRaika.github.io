@@ -25,9 +25,9 @@
   var pinned = typeof window.__vrQ === 'number';                  // test hook: pin the quality level
   var quality = pinned ? window.__vrQ : 0, ftSum = 0, ftN = 0;
 
-  /* ── palette (Moon haze + atmosphere) ── */
-  var INK = '35,40,54', PEARL = '253,250,243', CHAMP = '240,223,192',
-      DUSK = '118,134,170', SLATE = '58,64,78', BLUSH = '227,198,184';
+  /* ── palette: Midnight & Champagne (mirrors the CSS tokens) ── */
+  var INK = '21,29,46', PEARL = '253,250,243', CHAMP = '242,222,184', GOLD = '222,182,114', GOLDHI = '255,238,200',
+      DUSK = '66,86,118', SLATE = '42,53,73', TEAL = '84,122,140', BLUSH = '226,184,156';
 
   /* ── helpers ── */
   function clamp(x, a, b) { return x < a ? a : x > b ? b : x; }
@@ -159,8 +159,10 @@
         w = clamp((dl + 0.20) / 1.20, 0, 1);                                       // wrapped light: the terminator is a soft ramp, not a line
         df = 0.55 * w + 0.45 * (w * w * (3 - 2 * w));
 
-        if (df < 0.5) { s = df * 2; cr = 118 + 76 * s; cg = 128 + 70 * s; cb = 160 + 54 * s; }       // dusk-blue shadow → soft pearl-grey
-        else { s = (df - 0.5) * 2; cr = 192 + 54 * s; cg = 198 + 46 * s; cb = 214 + 22 * s; }        // → warm pearl highlight
+        if (df < 0.28) { s = df / 0.28; cr = 40 + 64 * s; cg = 52 + 68 * s; cb = 78 + 66 * s; }               // midnight shadow
+        else if (df < 0.56) { s = (df - 0.28) / 0.28; cr = 104 + 100 * s; cg = 120 + 81 * s; cb = 144 + 54 * s; }   // → steel → warm grey: the terminator turns cool to warm
+        else if (df < 0.82) { s = (df - 0.56) / 0.26; cr = 204 + 42 * s; cg = 201 + 37 * s; cb = 198 + 24 * s; }   // → pearl
+        else { s = (df - 0.82) / 0.18; cr = 246 + 9 * s; cg = 238 + 10 * s; cb = 222 + 11 * s; }                  // → champagne highlight
 
         ma = 0;
         for (k = 0; k < mn; k++) {
@@ -173,15 +175,15 @@
         cr *= alb; cg *= alb; cb *= (alb + 0.06 * ma);
 
         rim = 1 - z; rim = rim * rim * rim;                                         // atmospheric scatter / earthshine on the limb
-        cool = rim * (1 - 0.65 * df) * 0.36;
-        cr += 52 * cool + 10 * rim * df; cg += 60 * cool + 6 * rim * df; cb += 84 * cool;
+        cool = rim * (1 - 0.65 * df) * 0.85;                                        // steel-teal earthshine on the dark limb
+        cr += 44 * cool + 34 * rim * df; cg += 72 * cool + 22 * rim * df; cb += 80 * cool + 2 * rim * df;   // …and a thin gold rim-light on the lit limb
         hv = (nx * hx + ny * hy + z * hz) / nl;
         if (hv > 0.82) { sp = Math.pow(hv, 28) * 0.07 * df * 255; cr += sp; cg += sp; cb += sp; }
 
         p4 = (j * G + i) * 4;
         rgba[p4] = cr; rgba[p4 + 1] = cg; rgba[p4 + 2] = cb; rgba[p4 + 3] = 255;
         lum = (0.3 * Math.min(255, cr) + 0.59 * Math.min(255, cg) + 0.11 * Math.min(255, cb)) / 255;
-        dens[j * G + i] = outside ? 0 : clamp((0.97 - lum) / 0.45, 0, 1);
+        dens[j * G + i] = outside ? 0 : clamp((0.95 - lum) / 0.75, 0, 1);
       }
     }
     texCv = mk(G, G);
@@ -205,19 +207,19 @@
     var g, gx, gy;
     gx = cx + 0.17 * R; gy = cy + 0.22 * R;
     g = c.createRadialGradient(gx, gy, 0, gx, gy, R);
-    g.addColorStop(0, 'rgba(' + SLATE + ',0.20)'); g.addColorStop(0.6, 'rgba(' + SLATE + ',0.09)'); g.addColorStop(1, 'rgba(' + SLATE + ',0)');
+    g.addColorStop(0, 'rgba(' + INK + ',0.26)'); g.addColorStop(0.6, 'rgba(' + INK + ',0.11)'); g.addColorStop(1, 'rgba(' + INK + ',0)');
     c.fillStyle = g; c.fillRect(cx - 1.5 * R, cy - 1.5 * R, 3 * R, 3 * R);
 
     gx = cx - 0.05 * R; gy = cy - 0.06 * R;
     g = c.createRadialGradient(gx, gy, 0, gx, gy, 1.28 * R);
-    g.addColorStop(0, 'rgba(255,247,230,0.46)'); g.addColorStop(0.70, 'rgba(255,243,222,0.34)');
-    g.addColorStop(0.80, 'rgba(250,236,208,0.25)'); g.addColorStop(0.90, 'rgba(244,228,198,0.10)'); g.addColorStop(1, 'rgba(240,223,192,0)');
+    g.addColorStop(0, 'rgba(255,242,214,0.52)'); g.addColorStop(0.70, 'rgba(255,236,200,0.40)');
+    g.addColorStop(0.80, 'rgba(248,224,176,0.31)'); g.addColorStop(0.90, 'rgba(238,208,150,0.13)'); g.addColorStop(1, 'rgba(232,200,140,0)');
     c.fillStyle = g; c.fillRect(cx - 1.5 * R, cy - 1.5 * R, 3 * R, 3 * R);
 
     gx = cx + 0.04 * R; gy = cy + 0.05 * R;
     g = c.createRadialGradient(gx, gy, R * 0.86, gx, gy, 1.2 * R);
-    g.addColorStop(0, 'rgba(150,172,228,0)'); g.addColorStop(0.18, 'rgba(150,172,228,0.15)');
-    g.addColorStop(0.50, 'rgba(150,172,228,0.05)'); g.addColorStop(1, 'rgba(150,172,228,0)');
+    g.addColorStop(0, 'rgba(' + TEAL + ',0)'); g.addColorStop(0.18, 'rgba(' + TEAL + ',0.20)');
+    g.addColorStop(0.50, 'rgba(' + TEAL + ',0.06)'); g.addColorStop(1, 'rgba(' + TEAL + ',0)');
     c.fillStyle = g; c.fillRect(cx - 1.5 * R, cy - 1.5 * R, 3 * R, 3 * R);
   }
 
@@ -312,7 +314,7 @@
     n = 0; tries = 0;
     while (n < POOL && tries++ < POOL * 40) {
       x = rnd() * 2 - 1; y = rnd() * 2 - 1; p = densP(x, y);
-      if (p > 0 && rnd() * 1.08 < p) { d = densD(x, y); poolX[n] = x; poolY[n] = y; poolC[n] = d < 0.45 ? 0 : d < 0.75 ? 1 : 2; n++; }
+      if (p > 0 && rnd() * 1.08 < p) { d = densD(x, y); poolX[n] = x; poolY[n] = y; poolC[n] = d < 0.30 ? 0 : d < 0.62 ? 1 : 2; n++; }
     }
     POOL = Math.max(1, n);
     pPh = f32(NP); pIl = f32(NP); pAm = f32(NP); pW1 = f32(NP); pW2 = f32(NP); pP1 = f32(NP); pP2 = f32(NP);
@@ -361,8 +363,8 @@
 
     glow = mk(48, 48);                                                             // soft moving highlight sprite
     var gc = glow.getContext('2d'), gg = gc.createRadialGradient(24, 24, 0, 24, 24, 24);
-    gg.addColorStop(0, 'rgba(255,255,255,1)'); gg.addColorStop(0.18, 'rgba(236,240,255,0.95)');
-    gg.addColorStop(0.42, 'rgba(150,168,240,0.55)'); gg.addColorStop(0.75, 'rgba(100,120,220,0.16)'); gg.addColorStop(1, 'rgba(100,120,220,0)');
+    gg.addColorStop(0, 'rgba(255,251,238,1)'); gg.addColorStop(0.18, 'rgba(255,238,200,0.95)');
+    gg.addColorStop(0.42, 'rgba(232,192,120,0.55)'); gg.addColorStop(0.75, 'rgba(206,152,84,0.16)'); gg.addColorStop(1, 'rgba(206,152,84,0)');
     gc.fillStyle = gg; gc.fillRect(0, 0, 48, 48);
   }
 
@@ -470,11 +472,14 @@
   }
 
   /* ── the live field, drawn through the lens ── */
-  var SZ = [1.35, 1.85, 2.4], AL = [0.50, 0.66, 0.76], PCOL = ['79,84,112', '58,64,78', '35,40,54'];
-  var WB = 6, BSTR = [], BFILL = [], i0;
+  /* photons by local tone: ink where the moon is lit, luminous champagne where it falls into shadow */
+  var SZ = [1.35, 1.8, 2.15], AL = [0.52, 0.64, 0.88], PCOL = ['32,44,66', '21,29,46', '255,243,214'];
+  /* walker trails: a gold filament over a thin midnight underlay, so the line reads on pearl and on shadow alike */
+  var WB = 6, BSTR = [], BUNDER = [], BFILL = [], BFILLU = [], i0;
   for (i0 = 0; i0 < WB; i0++) {
-    var ba = 0.05 + 0.52 * Math.pow((i0 + 1) / WB, 1.3);
-    BSTR.push('rgba(62,76,150,' + ba.toFixed(3) + ')'); BFILL.push('rgba(48,58,108,' + Math.min(0.9, ba * 1.15).toFixed(3) + ')');
+    var ba = 0.10 + 0.84 * Math.pow((i0 + 1) / WB, 1.25);
+    BSTR.push('rgba(236,196,124,' + ba.toFixed(3) + ')');   BUNDER.push('rgba(' + INK + ',' + (ba * 0.40).toFixed(3) + ')');
+    BFILL.push('rgba(250,214,150,' + Math.min(0.95, ba * 1.05).toFixed(3) + ')'); BFILLU.push('rgba(' + INK + ',' + (ba * 0.42).toFixed(3) + ')');
   }
   var sxA = new Float32Array(KT + 2), syA = new Float32Array(KT + 2), dwA = new Uint8Array(KT + 2);
 
@@ -543,8 +548,15 @@
         ctx.beginPath(); ctx.moveTo(sxA[k0], syA[k0]);
         for (k = k0 + 1; k < k1; k++) ctx.quadraticCurveTo(sxA[k], syA[k], (sxA[k] + sxA[k + 1]) * 0.5, (syA[k] + syA[k + 1]) * 0.5);
         ctx.lineTo(sxA[k1], syA[k1]);
-        ctx.lineWidth = (0.55 + 0.55 * (b + 1) / WB) * FS * MAG; ctx.strokeStyle = BSTR[b]; ctx.stroke();
+        ctx.lineWidth = (1.5 + 0.9 * (b + 1) / WB) * FS * MAG; ctx.strokeStyle = BUNDER[b]; ctx.stroke();
+        ctx.lineWidth = (0.60 + 0.55 * (b + 1) / WB) * FS * MAG; ctx.strokeStyle = BSTR[b]; ctx.stroke();
         ctx.beginPath();                                                                           // vertex dots: bigger where the chain dwelt
+        for (k = k0; k <= k1; k++) {
+          r = (0.95 + 0.5 * Math.min(3, dwA[k])) * FS * MAG * (0.55 + 0.45 * (b + 1) / WB);
+          ctx.moveTo(sxA[k] + r * 1.4, syA[k]); ctx.arc(sxA[k], syA[k], r * 1.4, 0, TAU);
+        }
+        ctx.fillStyle = BFILLU[b]; ctx.fill();
+        ctx.beginPath();
         for (k = k0; k <= k1; k++) {
           r = (0.95 + 0.5 * Math.min(3, dwA[k])) * FS * MAG * (0.55 + 0.45 * (b + 1) / WB);
           ctx.moveTo(sxA[k] + r, syA[k]); ctx.arc(sxA[k], syA[k], r, 0, TAU);
@@ -562,8 +574,10 @@
       }
       ctx.globalAlpha = ca * 0.9; r = 11.5 * FS * MAG;                                              // the walker itself: a bright head
       ctx.drawImage(glow, sxA[n] - r, syA[n] - r, r * 2, r * 2);
-      ctx.globalAlpha = ca; ctx.fillStyle = 'rgba(46,58,128,0.92)';
-      ctx.beginPath(); ctx.arc(sxA[n], syA[n], 1.7 * FS * MAG, 0, TAU); ctx.fill();
+      ctx.globalAlpha = ca;
+      ctx.beginPath(); ctx.arc(sxA[n], syA[n], 2.5 * FS * MAG, 0, TAU);                              // a thin midnight ring, then a warm-white core
+      ctx.strokeStyle = 'rgba(' + INK + ',0.55)'; ctx.lineWidth = 0.9 * FS * MAG; ctx.stroke();
+      ctx.beginPath(); ctx.arc(sxA[n], syA[n], 1.6 * FS * MAG, 0, TAU); ctx.fillStyle = 'rgba(255,248,230,0.97)'; ctx.fill();
     }
     ctx.globalAlpha = ca;
   }
@@ -592,7 +606,7 @@
       n = bn[k]; if (!n) continue;
       arr = bk[k]; ctx.beginPath();
       for (i = 0; i < n; i++) { ctx.moveTo(arr[i * 2], arr[i * 2 + 1]); ctx.lineTo(arr[i * 2] + 0.01, arr[i * 2 + 1]); }
-      ctx.strokeStyle = 'rgba(79,84,112,' + (0.16 + 0.15 * k).toFixed(3) * a + ')';
+      ctx.strokeStyle = 'rgba(52,66,92,' + (0.18 + 0.16 * k).toFixed(3) * a + ')';
       ctx.stroke();
     }
   }
@@ -606,7 +620,7 @@
     lensPath(c, x, y, rx, ry, 1, t, L.str, L.ang);
     var bg = c.createRadialGradient(x - rx * 0.35, y - ry * 0.42, 0, x, y, rx * 1.1);
     bg.addColorStop(0, 'rgba(' + PEARL + ',0.62)'); bg.addColorStop(0.55, 'rgba(' + PEARL + ',0.16)');
-    bg.addColorStop(1, 'rgba(' + DUSK + ',0.26)');
+    bg.addColorStop(1, 'rgba(' + DUSK + ',0.30)');
     c.fillStyle = bg; c.fill();
     c.restore();
 
@@ -631,7 +645,7 @@
     lensPath(c, x, y, rx, ry, 1.014, t, L.str, L.ang);
     c.strokeStyle = 'rgba(' + PEARL + ',0.30)'; c.lineWidth = 7; c.stroke();
     c.restore();
-    [[-0.9, 'rgba(' + DUSK + ',0.34)'], [0.9, 'rgba(' + BLUSH + ',0.40)']].forEach(function (d) {
+    [[-0.9, 'rgba(' + TEAL + ',0.42)'], [0.9, 'rgba(' + GOLD + ',0.50)']].forEach(function (d) {
       c.save(); c.translate(d[0], d[0] * 0.6);
       lensPath(c, x, y, rx, ry, 1, t, L.str, L.ang);
       c.strokeStyle = d[1]; c.lineWidth = 1.3; c.stroke(); c.restore();
@@ -641,8 +655,8 @@
     if (c.createConicGradient) {
       var cg = c.createConicGradient(lightA - 0.5, x, y);
       cg.addColorStop(0.00, 'rgba(255,255,255,0.10)'); cg.addColorStop(0.07, 'rgba(255,255,255,0.98)');
-      cg.addColorStop(0.16, 'rgba(255,255,255,0.12)'); cg.addColorStop(0.45, 'rgba(' + DUSK + ',0.30)');
-      cg.addColorStop(0.58, 'rgba(' + CHAMP + ',0.85)'); cg.addColorStop(0.68, 'rgba(255,255,255,0.10)');
+      cg.addColorStop(0.16, 'rgba(255,255,255,0.12)'); cg.addColorStop(0.45, 'rgba(' + DUSK + ',0.34)');
+      cg.addColorStop(0.58, 'rgba(' + GOLDHI + ',0.92)'); cg.addColorStop(0.68, 'rgba(255,255,255,0.10)');
       cg.addColorStop(1.00, 'rgba(255,255,255,0.10)');
       c.strokeStyle = cg;
     } else { c.strokeStyle = 'rgba(' + PEARL + ',0.8)'; }
@@ -691,9 +705,9 @@
       if (age > 1.9) { ripples.splice(i, 1); continue; }
       var k = easeOut(age / 1.9), rad = 16 + 240 * k, al = (1 - k) * (1 - k);
       ctx.beginPath(); ctx.arc(r.x, r.y, rad, 0, TAU);
-      ctx.strokeStyle = 'rgba(' + PEARL + ',' + (al * 0.85).toFixed(3) + ')'; ctx.lineWidth = 0.8 + 2.2 * (1 - k); ctx.stroke();
+      ctx.strokeStyle = 'rgba(' + GOLD + ',' + (al * 0.80).toFixed(3) + ')'; ctx.lineWidth = 0.8 + 2.2 * (1 - k); ctx.stroke();
       ctx.beginPath(); ctx.arc(r.x + 0.8, r.y + 0.8, rad, 0, TAU);
-      ctx.strokeStyle = 'rgba(' + SLATE + ',' + (al * 0.2).toFixed(3) + ')'; ctx.lineWidth = 0.8; ctx.stroke();
+      ctx.strokeStyle = 'rgba(' + INK + ',' + (al * 0.22).toFixed(3) + ')'; ctx.lineWidth = 0.8; ctx.stroke();
     }
   }
 
